@@ -54,9 +54,11 @@ import com.example.splendit.ui.components.AccentOutlineButton
 import com.example.splendit.ui.components.Avatar
 import com.example.splendit.ui.components.CircleIconButton
 import com.example.splendit.ui.components.FadeDivider
+import com.example.splendit.ui.components.OfflineBanner
 import com.example.splendit.ui.components.PrimaryButton
 import com.example.splendit.ui.components.SwIcon
 import com.example.splendit.ui.components.SwTextField
+import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.components.Tag
 import com.example.splendit.ui.create.StarBadge
 import com.example.splendit.ui.theme.Sw
@@ -83,9 +85,17 @@ fun GroupScreen(
     ) {
         Column(Modifier.fillMaxSize().imePadding()) {
             GroupHeader(state, onBack)
+            state.offlineBanner?.let {
+                OfflineBanner(it, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp))
+            }
             BalanceBanner(state, onSettle = viewModel::settleAll)
             state.jackpot?.let { JackpotBannerCard(it) { onOpenJackpot(viewModel.groupId) } }
-            Chat(state.items, onPay = viewModel::pay, modifier = Modifier.weight(1f))
+            Chat(
+                state.items,
+                onPay = viewModel::pay,
+                onRetry = viewModel::retry,
+                modifier = Modifier.weight(1f)
+            )
             Composer(
                 text = state.chatText,
                 onTextChange = viewModel::onChatTextChange,
@@ -247,7 +257,12 @@ private fun JackpotBannerCard(banner: JackpotBanner, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Chat(items: List<ChatItem>, onPay: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun Chat(
+    items: List<ChatItem>,
+    onPay: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val listState = rememberLazyListState()
     LaunchedEffect(items.size) {
         if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
@@ -260,15 +275,20 @@ private fun Chat(items: List<ChatItem>, onPay: (String) -> Unit, modifier: Modif
     ) {
         items(items, key = { it.id }) { item ->
             when (item) {
-                is ChatItem.System -> Text(
-                    item.text,
-                    fontSize = 11.5.sp,
-                    color = Sw.colors.neutral500,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
-                )
+                is ChatItem.System -> Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        item.text,
+                        fontSize = 11.5.sp,
+                        color = Sw.colors.neutral500,
+                        textAlign = TextAlign.Center
+                    )
+                    item.sync?.let { SyncChip(it, onRetry = { onRetry(item.id) }) }
+                }
 
-                is ChatItem.Bubble -> Aligned(item.mine, item.sender) {
+                is ChatItem.Bubble -> Aligned(item, onRetry) {
                     val surface = MaterialTheme.colorScheme.surface
                     Text(
                         item.text,
@@ -285,7 +305,7 @@ private fun Chat(items: List<ChatItem>, onPay: (String) -> Unit, modifier: Modif
                     )
                 }
 
-                is ChatItem.Photo -> Aligned(item.mine, item.sender) {
+                is ChatItem.Photo -> Aligned(item, onRetry) {
                     Box(
                         Modifier
                             .size(200.dp, 150.dp)
@@ -308,14 +328,20 @@ private fun Chat(items: List<ChatItem>, onPay: (String) -> Unit, modifier: Modif
                     }
                 }
 
-                is ChatItem.Bill -> Aligned(item.mine, item.sender) { BillCard(item, onPay) }
+                is ChatItem.Bill -> Aligned(item, onRetry) { BillCard(item, onPay) }
             }
         }
     }
 }
 
 @Composable
-private fun Aligned(mine: Boolean, sender: String?, content: @Composable () -> Unit) {
+private fun Aligned(item: ChatItem, onRetry: (String) -> Unit, content: @Composable () -> Unit) {
+    val (mine, sender) = when (item) {
+        is ChatItem.Bubble -> item.mine to item.sender
+        is ChatItem.Photo -> item.mine to item.sender
+        is ChatItem.Bill -> item.mine to item.sender
+        is ChatItem.System -> false to null
+    }
     Column(
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
@@ -330,6 +356,9 @@ private fun Aligned(mine: Boolean, sender: String?, content: @Composable () -> U
             )
         }
         content()
+        item.sync?.let {
+            SyncChip(it, onRetry = { onRetry(item.id) }, Modifier.padding(horizontal = 10.dp))
+        }
     }
 }
 

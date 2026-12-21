@@ -12,11 +12,13 @@ import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SplitMode
+import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.ExpenseDraft
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.Wheel
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.navigation.Routes
+import com.example.splendit.ui.offlineBanner
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -60,9 +62,19 @@ class GroupViewModel(
     private var gameJob: Job? = null
 
     val uiState: StateFlow<GroupUiState> =
-        combine(repository.groups, chatText, sheet, game) { groups, text, sh, gm ->
+        combine(repository.groups, chatText, sheet, game, repository.syncState) {
+                groups,
+                text,
+                sh,
+                gm,
+                sync
+            ->
             val g = groups.firstOrNull { it.id == groupId }
-            if (g == null) GroupUiState() else buildState(g, text, sh, gm)
+            if (g == null) {
+                GroupUiState()
+            } else {
+                buildState(g, text, sh, gm).copy(offlineBanner = offlineBanner(sync))
+            }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, GroupUiState())
 
     init {
@@ -86,6 +98,9 @@ class GroupViewModel(
     }
 
     fun sendImage(uri: String) = repository.sendImage(groupId, uri)
+
+    /** Sends a write that failed for 24 hours again. */
+    fun retry(itemId: String) = repository.retry(itemId)
 
     fun pay(expenseId: String) = repository.pay(groupId, expenseId, me)
 
@@ -291,10 +306,15 @@ class GroupViewModel(
             val mine = from == me
             val sender = if (from != null && !mine && previous != from) name(from) else null
             previous = from
+            // My writes always show where they are; others' only arrive once synced.
+            val sync = if (mine) m.sync else null
             when (m) {
-                is Message.System -> ChatItem.System(m.id, m.text)
-                is Message.Text -> ChatItem.Bubble(m.id, mine, sender, m.text)
-                is Message.Image -> ChatItem.Photo(m.id, mine, sender, m.uri)
+                // A system line is mine only while it is my payment on its way.
+                is Message.System ->
+                    ChatItem.System(m.id, m.text, m.sync.takeIf { it != SyncStatus.SYNCED })
+
+                is Message.Text -> ChatItem.Bubble(m.id, mine, sender, m.text, sync)
+                is Message.Image -> ChatItem.Photo(m.id, mine, sender, m.uri, sync)
                 is Message.Expense -> {
                     val share = Ledger.share(m, me)
                     val others = m.participants.filter { it != m.payer }
@@ -349,7 +369,8 @@ class GroupViewModel(
                         },
                         status = status,
                         payLabel = payLabel,
-                        doneLabel = doneLabel
+                        doneLabel = doneLabel,
+                        sync = sync
                     )
                 }
             }

@@ -9,9 +9,11 @@ import com.example.splendit.auth.Session
 import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Message
+import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.Ledger
 import com.example.splendit.ui.authRepository
 import com.example.splendit.ui.groupRepository
+import com.example.splendit.ui.offlineBanner
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,10 +45,14 @@ data class GroupRow(
     val hasUnread: Boolean,
     val jackpotTag: String?,
     val balanceLabel: String,
-    val balanceKind: BalanceKind
+    val balanceKind: BalanceKind,
+    /** A group I created that the server hasn't confirmed yet shows Pending or Failed. */
+    val sync: SyncStatus = SyncStatus.SYNCED
 )
 
 data class HomeUiState(
+    /** "Offline · last synced 14:05", or null when online. */
+    val offlineBanner: String? = null,
     val userName: String = "",
     val userInitials: String = "",
     val netLabel: String = "",
@@ -65,8 +71,14 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
     private val filter = MutableStateFlow(HomeFilter.ALL)
 
     val uiState: StateFlow<HomeUiState> =
-        combine(repository.groups, query, filter, authRepository.session) { g, q, f, s ->
-            buildState(g, q, f, s)
+        combine(
+            repository.groups,
+            query,
+            filter,
+            authRepository.session,
+            repository.syncState
+        ) { g, q, f, s, sync ->
+            buildState(g, q, f, s).copy(offlineBanner = offlineBanner(sync))
         }
             .stateIn(
                 scope = viewModelScope,
@@ -81,6 +93,9 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
     fun onFilterChange(value: HomeFilter) {
         filter.value = value
     }
+
+    /** Sends a group that failed to reach the server again. */
+    fun retry(groupId: String) = repository.retry(groupId)
 
     private fun buildState(
         groups: List<Group>,
@@ -149,7 +164,8 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
                         b >= 1 -> BalanceKind.OWED
                         b <= -1 -> BalanceKind.OWE
                         else -> BalanceKind.SETTLED
-                    }
+                    },
+                    sync = g.sync
                 )
             }
 
