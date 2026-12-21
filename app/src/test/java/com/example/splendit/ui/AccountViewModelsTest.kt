@@ -35,7 +35,7 @@ class AccountViewModelsTest {
     @Test
     fun profileShowsSignedInUser_andLogoutClearsSession() = runTest {
         val auth = FakeAuthRepository(session)
-        val vm = ProfileViewModel(InMemoryGroupRepository(backgroundScope), auth)
+        val vm = ProfileViewModel(InMemoryGroupRepository(), auth)
         observe(vm.uiState)
 
         with(vm.uiState.value) {
@@ -52,7 +52,7 @@ class AccountViewModelsTest {
     @Test
     fun homeGreetsSignedInUser() = runTest {
         val vm =
-            HomeViewModel(InMemoryGroupRepository(backgroundScope), FakeAuthRepository(session))
+            HomeViewModel(InMemoryGroupRepository(), FakeAuthRepository(session))
         observe(vm.uiState)
 
         assertEquals("Peter Hansen", vm.uiState.value.userName)
@@ -62,7 +62,7 @@ class AccountViewModelsTest {
     @Test
     fun homeFiltersCreatedJoinedAndSearch() = runTest {
         val vm =
-            HomeViewModel(InMemoryGroupRepository(backgroundScope), FakeAuthRepository(session))
+            HomeViewModel(InMemoryGroupRepository(), FakeAuthRepository(session))
         observe(vm.uiState)
         fun ids() = vm.uiState.value.groups.map { it.id }.toSet()
 
@@ -78,7 +78,7 @@ class AccountViewModelsTest {
     @Test
     fun homeOwingGroup_isOneTheUserOwesIn() = runTest {
         val vm =
-            HomeViewModel(InMemoryGroupRepository(backgroundScope), FakeAuthRepository(session))
+            HomeViewModel(InMemoryGroupRepository(), FakeAuthRepository(session))
         observe(vm.uiState)
 
         val state = vm.uiState.value

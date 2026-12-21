@@ -1,11 +1,5 @@
 package com.example.splendit.data.model
 
-import kotlinx.serialization.Serializable
-
-/** The signed-in user always has this id. Everyone else is a friend or an SMS invite. */
-const val ME = "me"
-
-@Serializable
 data class Person(
     val id: String,
     val fullName: String,
@@ -29,7 +23,6 @@ enum class Currency(val code: String) { DKK("DKK"), EUR("EUR") }
  * A shared pot. Every settled share pays [rate] of itself into [pool]; when the pool reaches
  * [goal] the group spins a wheel weighted by each member's pay [ratings].
  */
-@Serializable
 data class Jackpot(
     val goal: Double,
     val pool: Double,
@@ -40,23 +33,18 @@ data class Jackpot(
     fun ratingOf(personId: String): Double = ratings[personId] ?: 3.0
 }
 
-@Serializable
 sealed interface Message {
-    val id: Long
+    val id: String
 
-    @Serializable
-    data class System(override val id: Long, val text: String) : Message
+    data class System(override val id: String, val text: String) : Message
 
-    @Serializable
-    data class Text(override val id: Long, val from: String, val text: String) : Message
+    data class Text(override val id: String, val from: String, val text: String) : Message
 
     /** [uri] is null for the bundled demo photo. */
-    @Serializable
-    data class Image(override val id: Long, val from: String, val uri: String?) : Message
+    data class Image(override val id: String, val from: String, val uri: String?) : Message
 
-    @Serializable
     data class Expense(
-        override val id: Long,
+        override val id: String,
         val from: String,
         val title: String,
         val total: Double,
@@ -70,13 +58,14 @@ sealed interface Message {
     ) : Message
 }
 
-@Serializable
 data class Group(
     val id: String,
     val name: String,
     val initials: String,
+    val description: String = "",
     val photoUri: String? = null,
     val members: List<String>,
+    /** The admin: the only member who can edit the group. */
     val createdBy: String,
     val updated: Long,
     val whenLabel: String,
@@ -85,7 +74,6 @@ data class Group(
     val messages: List<Message>
 )
 
-@Serializable
 data class AppSettings(
     val currency: Currency = Currency.DKK,
     val defaultGame: PayMethod = PayMethod.WHEEL
