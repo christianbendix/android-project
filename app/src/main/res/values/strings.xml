@@ -97,6 +97,8 @@
     <string name="sync_synced">Synced</string>
     <string name="sync_failed">Failed</string>
     <string name="sync_retry">Retry</string>
+    <string name="sync_not_visible">Your friends can\'t see this yet</string>
+    <string name="offline_explainer">What you add is saved on this phone and sent when you\'re back online.</string>
     <string name="sync_pending_desc">Saved on this phone, waiting to be sent</string>
     <string name="sync_synced_desc">Saved on the server</string>
     <string name="sync_failed_desc">Could not be sent for 24 hours. Tap retry to try again.</string>
