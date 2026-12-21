@@ -86,7 +86,10 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   CI's emulator has a much smaller screen than a dev phone: scroll a list item
   into view (`performScrollTo` / `performScrollToNode`) before asserting or
   clicking it — also items at the top of a list you come back to, since Home
-  keeps its scroll position. Check locally with `adb shell wm size 480x800` and
+  keeps its scroll position. After a tap that changes screen, `waitUntil` the
+  next screen's content before using it. On CI (API 34) the first tap after
+  the activity starts was once lost; where the tap itself isn't under test,
+  use `performSemanticsAction(SemanticsActions.OnClick)`. Check locally with `adb shell wm size 480x800` and
   `adb shell wm density 240` (`reset` both afterwards).
 - **Backend** — `backend/`: PocketBase migrations (schema and access rules),
   the `lookup` hook, and the demo seed script. A schema change is a new file in

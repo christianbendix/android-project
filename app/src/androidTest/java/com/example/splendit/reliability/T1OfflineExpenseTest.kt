@@ -1,5 +1,6 @@
 package com.example.splendit.reliability
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -54,7 +56,12 @@ class T1OfflineExpenseTest {
         // Previously loaded data is readable, under the offline banner.
         compose.onNodeWithText("Offline · last synced", substring = true).assertIsDisplayed()
         scrollTo("Roskilde 2026")
-        compose.onNodeWithText("Roskilde 2026").performClick()
+        // Opening the group isn't what T1 measures. On CI (API 34) the tap on this row, the
+        // first one after the activity starts, was once lost, so use the row's click action.
+        compose.onNodeWithText("Roskilde 2026").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasText("Expense")).fetchSemanticsNodes().isNotEmpty()
+        }
 
         compose.onNodeWithText("Expense").performClick()
         compose.onNodeWithTag(AMOUNT_FIELD).performTextInput("840")
