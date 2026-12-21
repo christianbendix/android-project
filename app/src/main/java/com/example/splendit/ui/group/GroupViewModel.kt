@@ -99,7 +99,7 @@ class GroupViewModel(
 
     fun sendImage(uri: String) = repository.sendImage(groupId, uri)
 
-    /** Sends a write that failed for 24 hours again. */
+    /** Sends a write that failed (refused, or 24 hours without success) again. */
     fun retry(itemId: String) = repository.retry(itemId)
 
     fun pay(expenseId: String) = repository.pay(groupId, expenseId, me)

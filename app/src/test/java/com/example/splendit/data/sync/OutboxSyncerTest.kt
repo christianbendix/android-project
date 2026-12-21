@@ -101,11 +101,42 @@ class OutboxSyncerTest {
     }
 
     @Test
-    fun aRefusal_isDropped_andTheNextWriteStillGoes() = runTest {
+    fun aRefusal_isKeptAsFailed_andTheNextWriteStillGoes() = runTest {
         queue("a", seq = 1)
+        queue("b", seq = 2)
         remote.rejectWith = 403
+        remote.rejectOnly = setOf("a")
 
         assertNull(syncer.drain())
+
+        val a = db.outboxEntries().single()
+        assertEquals("a", a.id)
+        assertEquals(OutboxStatus.FAILED, a.status)
+        assertEquals(1, a.attempts)
+        assertEquals("HTTP 403", a.lastError)
+        assertEquals("not held back by it", listOf("b"), remote.records.keys.toList())
+        assertEquals("a refusal is not retried automatically", 2, remote.createCalls)
+    }
+
+    @Test
+    fun anExpiredLogin_keepsTheWriteUntouched_andSendsItAfterTheNextLogin() = runTest {
+        queue("a", seq = 1)
+        queue("b", seq = 2)
+        remote.rejectWith = 401
+
+        assertNull("nothing to schedule until someone logs in again", syncer.drain())
+
+        val (a, b) = db.outboxEntries()
+        assertEquals(OutboxStatus.PENDING, a.status)
+        assertEquals("a 401 is not counted against the write", 0, a.attempts)
+        assertEquals(0, b.attempts)
+        assertEquals("stops at the first 401", 1, remote.createCalls)
+
+        // AuthInterceptor logged the user out; they log in again with a fresh token.
+        remote.rejectWith = null
+        assertNull(syncer.drain())
+
+        assertEquals(listOf("a", "b"), remote.records.keys.toList())
         assertTrue(db.outboxEntries().isEmpty())
     }
 

@@ -1,6 +1,7 @@
 package com.example.splendit.data
 
 import com.example.splendit.auth.Session
+import com.example.splendit.data.local.OutboxStatus
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SyncStatus
@@ -103,6 +104,9 @@ class OfflineGroupRepositoryTest {
     }
 
     private fun OfflineGroupRepository.g1() = group("g1")!!
+
+    private fun OfflineGroupRepository.text() =
+        g1().messages.filterIsInstance<Message.Text>().single()
 
     @Test
     fun loadsGroupsOnLogin_andWorksOutWhatTheSignedInUserOwes() = runTest {
@@ -303,7 +307,7 @@ class OfflineGroupRepositoryTest {
     }
 
     @Test
-    fun rejectedWrite_isRolledBack() = runTest {
+    fun rejectedWrite_staysVisibleAsFailed_andCanBeRetried() = runTest {
         remote.storeQuietly(trip)
         val repo = signedIn()
         remote.rejectWith = 403
@@ -311,14 +315,56 @@ class OfflineGroupRepositoryTest {
         scheduler.online = false
         repo.sendText("g1", "Hi")
         runCurrent()
-        assertTrue(repo.g1().messages.any { it is Message.Text })
+        assertEquals(SyncStatus.PENDING, repo.text().sync)
 
         scheduler.online = true
         scheduler.syncNow()
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val text = repo.text()
+        assertEquals("the user sees the refusal", SyncStatus.FAILED, text.sync)
+        assertEquals("a refusal is not retried automatically", 1, remote.createCalls)
+
+        // Whatever the server objected to is fixed; Retry sends it.
+        remote.rejectWith = null
+        repo.retry(text.id)
         runCurrent()
 
-        assertTrue(repo.g1().messages.none { it is Message.Text })
-        assertEquals("a refusal is not retried", 1, remote.createCalls)
+        assertEquals(SyncStatus.SYNCED, repo.text().sync)
+        assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    @Test
+    fun expiredLogin_keepsTheWrite_andSendsItAfterTheNextLogin() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+
+        scheduler.online = false
+        repo.sendText("g1", "Hi")
+        runCurrent()
+
+        // The token expired while offline: the server answers 401 and AuthInterceptor logs out.
+        remote.rejectWith = 401
+        scheduler.online = true
+        scheduler.syncNow()
+        runCurrent()
+        session.value = null
+        runCurrent()
+
+        assertEquals(1, remote.createCalls)
+        val kept = db.outboxEntries().single()
+        assertEquals(OutboxStatus.PENDING, kept.status)
+        assertEquals("a 401 is not counted against the write", 0, kept.attempts)
+        assertTrue(remote.records.values.none { it is MessageRecord })
+
+        // Logging in again sends it.
+        remote.rejectWith = null
+        session.value = Session("fresh", peter.id, "${peter.id}@example.com", peter.name)
+        runCurrent()
+
+        assertEquals("Hi", remote.records.values.filterIsInstance<MessageRecord>().single().text)
+        assertTrue(db.outboxEntries().isEmpty())
+        assertEquals(SyncStatus.SYNCED, repo.text().sync)
     }
 
     @Test

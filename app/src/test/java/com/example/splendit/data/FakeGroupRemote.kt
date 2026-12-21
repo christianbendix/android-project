@@ -33,6 +33,9 @@ class FakeGroupRemote(val users: List<UserRecord>) : GroupRemote {
     /** Every create is refused with this status, as an access rule would. */
     var rejectWith: Int? = null
 
+    /** If set, only creates of records with these ids are refused with [rejectWith]. */
+    var rejectOnly: Set<String>? = null
+
     private var live = Channel<RemoteChange>(Channel.UNLIMITED)
 
     override suspend fun fetchAll(): Snapshot {
@@ -60,7 +63,8 @@ class FakeGroupRemote(val users: List<UserRecord>) : GroupRemote {
     override suspend fun create(record: RemoteRecord) {
         createCalls++
         if (offline) throw IOException("offline")
-        rejectWith?.let { throw HttpException(it) }
+        val refused = rejectOnly?.contains(record.id) ?: true
+        rejectWith?.takeIf { refused }?.let { throw HttpException(it) }
         if (failNextCreates > 0) {
             failNextCreates--
             if (lostResponse) store(record)
