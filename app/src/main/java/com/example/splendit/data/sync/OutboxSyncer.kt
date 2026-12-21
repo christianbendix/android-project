@@ -18,7 +18,11 @@ import kotlinx.coroutines.sync.withLock
  *   is told through [notifier].
  * - Network error or 5xx: the attempt is counted and the write waits ([Backoff]). Later writes
  *   wait behind it, since they may depend on it. After 24 hours it is marked failed.
- * - Any other refusal (e.g. an access rule): retrying can't help, so the write is dropped.
+ * - 401 (the login has expired): the session is gone (`AuthInterceptor` clears it), so the run
+ *   stops and the write is left exactly as it was. It goes out after the user logs in again.
+ * - Any other refusal (e.g. an access rule): retrying won't help, so the write is marked failed
+ *   at once and kept, so the user sees Failed instead of it silently disappearing. Later writes
+ *   still go.
  */
 class OutboxSyncer(
     private val outbox: OutboxDao,
@@ -51,12 +55,22 @@ class OutboxSyncer(
                     outbox.confirm(entry.id, CachedRecord(owner, record.key, entry.json))
                     if (entry.attempts > 0) recovered += entry.label
                 } catch (e: IOException) {
-                    if (e is HttpException && !e.isTransient) {
-                        outbox.delete(entry.id)
-                        continue
+                    if (e is HttpException && e.code == HttpException.UNAUTHORIZED) {
+                        // Not the write's fault: keep it untouched and stop until a new login.
+                        return@withLock null
                     }
                     val attempts = entry.attempts + 1
                     val now = clock()
+                    if (e is HttpException && !e.isTransient) {
+                        outbox.recordFailure(
+                            id = entry.id,
+                            attempts = attempts,
+                            nextAttemptAt = now,
+                            status = OutboxStatus.FAILED,
+                            error = e.message
+                        )
+                        continue
+                    }
                     val expired = now - entry.firstAttemptAt >= Backoff.GIVE_UP_MILLIS
                     outbox.recordFailure(
                         id = entry.id,

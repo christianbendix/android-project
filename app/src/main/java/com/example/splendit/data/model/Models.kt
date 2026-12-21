@@ -35,8 +35,8 @@ data class Jackpot(
 
 /**
  * Where a write the user made has got to. Everything that came from the server is [SYNCED];
- * [PENDING] is saved on the phone and waiting to be sent; [FAILED] gave up after 24 hours and
- * waits for the user to retry it.
+ * [PENDING] is saved on the phone and waiting to be sent; [FAILED] was refused by the server or
+ * gave up after 24 hours, and waits for the user to retry it.
  */
 enum class SyncStatus { PENDING, SYNCED, FAILED }
 

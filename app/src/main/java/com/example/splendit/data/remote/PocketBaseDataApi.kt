@@ -95,6 +95,11 @@ class PocketBaseDataApi(private val client: OkHttpClient, private val baseUrl: H
 
 /** The server answered, but not with success. */
 class HttpException(val code: Int) : IOException("HTTP $code") {
-    /** 5xx and 429 may succeed later; other 4xx won't. */
+    /** 5xx, 408 and 429 may succeed later; other 4xx won't. 401 is handled apart (OutboxSyncer). */
     val isTransient: Boolean get() = code >= 500 || code == 429 || code == 408
+
+    companion object {
+        /** The login has expired or been revoked: not a refusal of the write itself. */
+        const val UNAUTHORIZED = 401
+    }
 }
