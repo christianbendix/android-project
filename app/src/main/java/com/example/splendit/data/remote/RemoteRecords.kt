@@ -7,6 +7,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -16,6 +17,10 @@ import org.json.JSONObject
 sealed interface RemoteRecord {
     val id: String
     val collection: String
+    val created: Long
+
+    /** `collection/id`: unique across collections, used by the cache and the outbox. */
+    val key: String get() = "$collection/$id"
 }
 
 data class UserRecord(val id: String, val name: String, val phone: String, val email: String = "")
@@ -26,7 +31,7 @@ data class GroupRecord(
     val description: String,
     val admin: String,
     val members: List<String>,
-    val created: Long
+    override val created: Long
 ) : RemoteRecord {
     override val collection get() = GROUPS
 }
@@ -44,7 +49,7 @@ data class ExpenseRecord(
     val participants: List<String>,
     /** Øre per participant; null means an equal split. */
     val shares: Map<String, Long>?,
-    val created: Long
+    override val created: Long
 ) : RemoteRecord {
     override val collection get() = EXPENSES
 }
@@ -56,7 +61,7 @@ data class PaymentRecord(
     val from: String,
     val to: String,
     val amountOre: Long,
-    val created: Long
+    override val created: Long
 ) : RemoteRecord {
     override val collection get() = PAYMENTS
 }
@@ -66,7 +71,7 @@ data class MessageRecord(
     val group: String,
     val from: String,
     val text: String,
-    val created: Long
+    override val created: Long
 ) : RemoteRecord {
     override val collection get() = MESSAGES
 }
@@ -212,4 +217,20 @@ object RecordJson {
     }
 
     fun format(millis: Long): String = dateFormat("yyyy-MM-dd HH:mm:ss.SSS'Z'").format(Date(millis))
+
+    /**
+     * The record as PocketBase would return it, for the phone's own copy (cache and outbox).
+     * [record] reads it back unchanged.
+     */
+    fun stored(record: RemoteRecord): String = body(record)
+        .put("collectionName", record.collection)
+        .put("created", format(record.created))
+        .toString()
+
+    /** Reads back what [stored] wrote; null if it is not a group record (or is corrupt). */
+    fun stored(text: String): RemoteRecord? = try {
+        record(JSONObject(text))
+    } catch (e: JSONException) {
+        null
+    }
 }

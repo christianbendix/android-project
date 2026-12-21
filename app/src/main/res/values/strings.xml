@@ -87,6 +87,19 @@
     <string name="channel_expenses_desc">When a new expense includes you</string>
     <string name="channel_payments">Payments</string>
     <string name="channel_payments_desc">When someone pays you their share</string>
+    <string name="channel_sync">Sync</string>
+    <string name="channel_sync_desc">When something that failed to send gets through later</string>
+    <plurals name="synced_after_retry">
+        <item quantity="one">Sent after retrying</item>
+        <item quantity="other">%d items sent after retrying</item>
+    </plurals>
+    <string name="sync_pending">Pending</string>
+    <string name="sync_synced">Synced</string>
+    <string name="sync_failed">Failed</string>
+    <string name="sync_retry">Retry</string>
+    <string name="sync_pending_desc">Saved on this phone, waiting to be sent</string>
+    <string name="sync_synced_desc">Saved on the server</string>
+    <string name="sync_failed_desc">Could not be sent for 24 hours. Tap retry to try again.</string>
 
     <!-- Auth -->
     <string name="login_title">Log in</string>

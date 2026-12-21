@@ -17,7 +17,7 @@ sealed interface RemoteChange {
 }
 
 /**
- * The server as seen by [com.example.splendit.data.RemoteGroupRepository]. Implemented over
+ * The server as seen by [com.example.splendit.data.OfflineGroupRepository] and `OutboxSyncer`. Implemented over
  * PocketBase; tests use a fake. Every call throws [IOException] when the request fails
  * ([HttpException] when the server answered with an error).
  */

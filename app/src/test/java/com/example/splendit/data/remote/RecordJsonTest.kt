@@ -53,4 +53,24 @@ class RecordJsonTest {
         assertTrue(ids.all { it.matches(Regex("^[a-z0-9]{15}$")) })
         assertEquals(100, ids.toSet().size)
     }
+
+    @Test
+    fun storedCopy_readsBackAsTheSameRecord() {
+        val records = listOf(
+            GroupRecord("g1", "Trip", "Tent", "u1", listOf("u1", "u2"), 1_795_199_462_500),
+            ExpenseRecord(
+                "e1", "g1", "u1", "Pizza", 45_000, "u1", "even", 1_795_199_400_000,
+                listOf("u1", "u2"), mapOf("u1" to 20_000L, "u2" to 25_000L), 1_795_199_462_500
+            ),
+            ExpenseRecord(
+                "e2", "g1", "u1", "Taxi", 100, "u2", "wheel", 1_795_199_400_000,
+                listOf("u1", "u2"), null, 1_795_199_462_500
+            ),
+            PaymentRecord("p1", "g1", "e1", "u2", "u1", 25_000, 1_795_199_462_500),
+            MessageRecord("m1", "g1", "u2", "Hi", 1_795_199_462_500)
+        )
+
+        records.forEach { assertEquals(it, RecordJson.stored(RecordJson.stored(it))) }
+        assertNull(RecordJson.stored("{not json"))
+    }
 }

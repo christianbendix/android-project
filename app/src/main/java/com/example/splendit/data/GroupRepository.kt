@@ -33,6 +33,12 @@ interface GroupRepository {
     /** False when photos in the chat can't be shared with the other members yet. */
     val supportsPhotos: Boolean get() = true
 
+    /** Whether the phone is online and when data was last loaded, for the offline banner. */
+    val syncState: StateFlow<SyncState> get() = ALWAYS_ONLINE
+
+    /** Sends a write that has [com.example.splendit.data.model.SyncStatus.FAILED] again. */
+    fun retry(itemId: String) = Unit
+
     fun person(id: String): Person
     fun group(id: String): Group?
     fun format(amount: Double): String
@@ -73,6 +79,11 @@ interface GroupRepository {
     fun payOutJackpot(groupId: String, winner: String, prize: Double)
 }
 
+/** [lastSyncedAt] is null until the first full load from the server. */
+data class SyncState(val online: Boolean = true, val lastSyncedAt: Long? = null)
+
+private val ALWAYS_ONLINE: StateFlow<SyncState> = MutableStateFlow(SyncState())
+
 sealed interface UserLookup {
     data class Found(val person: Person) : UserLookup
     data object NotFound : UserLookup
@@ -81,7 +92,7 @@ sealed interface UserLookup {
 
 /**
  * In-memory implementation seeded with the prototype's demo groups. The signed-in app uses
- * [RemoteGroupRepository]; this one backs unit tests, UI tests and previews.
+ * [OfflineGroupRepository]; this one backs unit tests, UI tests and previews.
  */
 class InMemoryGroupRepository(
     initial: List<Group> = SeedData.groups,

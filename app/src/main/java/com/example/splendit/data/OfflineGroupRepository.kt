@@ -1,21 +1,31 @@
 package com.example.splendit.data
 
 import com.example.splendit.auth.Session
+import com.example.splendit.data.local.CacheDao
+import com.example.splendit.data.local.CachedRecord
+import com.example.splendit.data.local.CachedUser
+import com.example.splendit.data.local.OutboxDao
+import com.example.splendit.data.local.OutboxEntry
+import com.example.splendit.data.local.OutboxStatus
 import com.example.splendit.data.model.AppSettings
 import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
+import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.data.remote.ExpenseRecord
 import com.example.splendit.data.remote.GroupRecord
 import com.example.splendit.data.remote.GroupRemote
-import com.example.splendit.data.remote.HttpException
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.RecordJson
 import com.example.splendit.data.remote.RemoteChange
 import com.example.splendit.data.remote.RemoteRecord
 import com.example.splendit.data.remote.UserRecord
+import com.example.splendit.data.sync.Backoff
+import com.example.splendit.data.sync.ConnectivityObserver
+import com.example.splendit.data.sync.FixedConnectivity
+import com.example.splendit.data.sync.SyncScheduler
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.formatMoney
 import java.io.IOException
@@ -27,7 +37,6 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,51 +44,69 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Group data shared through PocketBase. While someone is signed in it loads everything they can
- * see, then applies realtime changes as other members make them. Writes show up immediately and
- * are sent in the background, in order, retrying transient failures until they succeed. Logging
- * out drops the data and closes the connection, so the next account starts empty.
+ * Group data shared through PocketBase, kept on the phone so it works offline.
+ *
+ * - Reads come from the database ([cache] and [outbox]), so what was loaded once stays readable
+ *   with no network and after a restart.
+ * - While someone is signed in it loads everything they can see into the cache, then applies
+ *   realtime changes as other members make them.
+ * - A write is saved in the [outbox] and shown straight away as Pending; [scheduler] sends it
+ *   in the background (see `OutboxSyncer`). The user never waits for the network.
+ * - Logging out drops the cache and closes the connection, so the next account starts empty.
+ *   Unsent writes stay in the outbox and go out when the same user signs in again.
  *
  * [scope] should be the application scope; the work is tied to the session, not to a screen.
  */
-class RemoteGroupRepository(
+class OfflineGroupRepository(
     private val remote: GroupRemote,
     session: Flow<Session?>,
     scope: CoroutineScope,
+    private val cache: CacheDao,
+    private val outbox: OutboxDao,
+    private val scheduler: SyncScheduler,
+    private val connectivity: ConnectivityObserver = FixedConnectivity(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val retry: RetryPolicy = RetryPolicy()
 ) : GroupRepository {
 
-    /** Backoff for reconnecting and for re-sending writes, doubling up to [maxMillis]. */
+    /** Backoff for reconnecting the realtime stream, doubling up to [maxMillis]. */
     data class RetryPolicy(val minMillis: Long = 1_000, val maxMillis: Long = 30_000) {
         fun next(current: Long) = (current * 2).coerceAtMost(maxMillis)
     }
 
     private data class State(
         val userId: String = "",
-        val loaded: Boolean = false,
+        /** Confirmed by the server, from the cache. */
         val records: Map<String, RemoteRecord> = emptyMap(),
         val users: Map<String, UserRecord> = emptyMap(),
-        /** Written here but not yet confirmed by the server; kept across reloads. */
-        val pending: Map<String, RemoteRecord> = emptyMap(),
-        val unread: Map<String, Int> = emptyMap()
+        /** Saved writes the server hasn't confirmed, from the outbox. */
+        val outbox: List<OutboxEntry> = emptyList(),
+        val unread: Map<String, Int> = emptyMap(),
+        val lastSyncedAt: Long? = null
     )
 
     private val lock = Any()
     private var state = State()
+    private var lastSeq = 0L
 
     private val _groups = MutableStateFlow<List<Group>>(emptyList())
     override val groups: StateFlow<List<Group>> = _groups.asStateFlow()
 
     private val _settings = MutableStateFlow(AppSettings())
     override val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _syncState = MutableStateFlow(SyncState(online = connectivity.online.value))
+    override val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
     private val _events = MutableSharedFlow<GroupEvent>(extraBufferCapacity = 64)
     override val events: Flow<GroupEvent> = _events.asSharedFlow()
@@ -88,48 +115,101 @@ class RemoteGroupRepository(
 
     override val me: String get() = synchronized(lock) { state.userId }
 
-    /** Lives as long as the current session; writes run here so logout cancels them. */
+    /** Lives as long as the current session; logout cancels what runs here. */
     private var sessionScope: CoroutineScope? = null
-    private val outbox = Mutex()
 
     init {
         scope.launch {
+            connectivity.online.collect { online ->
+                _syncState.value = _syncState.value.copy(online = online)
+            }
+        }
+        scope.launch {
+            var previous: String? = null
             session.map { it?.userId }.distinctUntilChanged().collectLatest { userId ->
                 mutate { State(userId = userId.orEmpty()) }
-                if (userId != null) {
-                    coroutineScope {
-                        sessionScope = this
-                        try {
-                            sync()
-                        } finally {
-                            sessionScope = null
+                if (userId == null) {
+                    previous?.let { cache.clear(it) }
+                    previous = null
+                    return@collectLatest
+                }
+                previous = userId
+                coroutineScope {
+                    sessionScope = this
+                    try {
+                        launch { observeLocal(userId) }
+                        lastSeq = maxOf(lastSeq, outbox.lastSeq() ?: 0)
+                        outbox.expire(userId, clock() - Backoff.GIVE_UP_MILLIS)
+                        // Back online: send what waited, without waiting for the backoff.
+                        launch {
+                            connectivity.online.drop(1).filter { it }.collect {
+                                outbox.dueNow(userId, clock())
+                                scheduler.syncNow()
+                            }
                         }
+                        // Anything left over from the last run of the app.
+                        scheduler.syncNow()
+                        sync(userId)
+                    } finally {
+                        sessionScope = null
                     }
                 }
             }
         }
     }
 
+    /** Mirrors the database into [state]; every screen reads from here. */
+    private suspend fun observeLocal(owner: String) {
+        combine(
+            cache.records(owner),
+            cache.users(owner),
+            outbox.observe(owner),
+            cache.lastSyncedAt(owner)
+        ) { records, users, queued, syncedAt ->
+            Local(
+                records.mapNotNull { RecordJson.stored(it.json) }.associateBy { it.key },
+                users.map { UserRecord(it.id, it.name, it.phone, it.email) },
+                queued,
+                syncedAt
+            )
+        }.collect { local ->
+            mutate { s ->
+                s.copy(
+                    records = local.records,
+                    users = s.users + local.users.associateBy { it.id },
+                    outbox = local.outbox,
+                    lastSyncedAt = local.syncedAt
+                )
+            }
+        }
+    }
+
+    private class Local(
+        val records: Map<String, RemoteRecord>,
+        val users: List<UserRecord>,
+        val outbox: List<OutboxEntry>,
+        val syncedAt: Long?
+    )
+
     // Sync
 
-    private suspend fun sync() {
+    private suspend fun sync(owner: String) {
         // Load straight away so the app works even if realtime can't connect.
-        tryReload()
+        tryReload(owner)
         var backoff = retry.minMillis
         while (true) {
             try {
                 remote.changes().collect { change ->
                     when (change) {
                         RemoteChange.Connected -> {
-                            reload()
+                            reload(owner)
                             backoff = retry.minMillis
                         }
 
-                        is RemoteChange.Upsert -> receive(change.record)
+                        is RemoteChange.Upsert -> receive(owner, change.record)
 
-                        is RemoteChange.Deleted -> mutate { s ->
-                            s.copy(records = s.records - key(change.collection, change.id))
-                        }
+                        is RemoteChange.Deleted ->
+                            cache.deleteRecord(owner, "${change.collection}/${change.id}")
                     }
                 }
             } catch (e: CancellationException) {
@@ -137,54 +217,61 @@ class RemoteGroupRepository(
             } catch (e: Exception) {
                 // Dropped connection or a bad record: fall back to polling until reconnected.
             }
-            delay(backoff)
+            // Wait for the backoff, or less if the phone comes back online meanwhile.
+            withTimeoutOrNull(backoff) { connectivity.online.drop(1).first { it } }
             backoff = retry.next(backoff)
-            tryReload()
+            tryReload(owner)
         }
     }
 
-    private suspend fun tryReload() {
+    private suspend fun tryReload(owner: String) {
         try {
-            reload()
+            reload(owner)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Offline: keep showing what we have.
+            // Offline: keep showing what the cache has.
         }
     }
 
-    private suspend fun reload() {
+    private suspend fun reload(owner: String) {
         val snapshot = remote.fetchAll()
-        val (before, wasLoaded) = synchronized(lock) { state.records to state.loaded }
-        mutate { s ->
-            val fresh = snapshot.records.associateBy(::key)
-            s.copy(
-                loaded = true,
-                records = fresh + s.pending.filterKeys { it !in fresh },
-                users = s.users + snapshot.users.associateBy { it.id }
-            )
+        val before = cache.keys(owner).toSet()
+        val loadedBefore = cache.lastSyncedAt(owner).first() != null
+        cache.replaceAll(
+            owner,
+            snapshot.records.map { CachedRecord(owner, it.key, RecordJson.stored(it)) },
+            snapshot.users.map { it.cached(owner) },
+            clock()
+        )
+        mutate { s -> s.copy(users = s.users + snapshot.users.associateBy { it.id }) }
+        // Changes made while we were disconnected (or closed) still deserve a notification.
+        if (loadedBefore) {
+            val names = snapshot.groups.associate { it.id to it.name }
+            snapshot.records.filter { it.key !in before }.forEach { announce(it, names) }
         }
-        // Changes made while we were disconnected still deserve a notification.
-        if (wasLoaded) snapshot.records.filter { key(it) !in before }.forEach(::announce)
     }
 
-    private suspend fun receive(record: RemoteRecord) {
+    private suspend fun receive(owner: String, record: RemoteRecord) {
         val missing = peopleIn(record) - synchronized(lock) { state.users.keys }
         if (missing.isNotEmpty()) {
             try {
                 val found = remote.fetchUsers(missing)
+                cache.upsertUsers(found.map { it.cached(owner) })
                 mutate { s -> s.copy(users = s.users + found.associateBy { it.id }) }
             } catch (e: IOException) {
                 // Names show as "Someone" until the next reload.
             }
         }
-        var isNew = false
-        mutate { s ->
-            isNew = key(record) !in s.records
-            s.copy(records = s.records + (key(record) to record))
+        val isNew = record.key !in cache.keys(owner)
+        cache.upsertRecord(CachedRecord(owner, record.key, RecordJson.stored(record)))
+        if (isNew) {
+            val name = (record as? GroupRecord)?.let { mapOf(it.id to it.name) }.orEmpty()
+            announce(record, name)
         }
-        if (isNew) announce(record)
     }
+
+    private fun UserRecord.cached(owner: String) = CachedUser(owner, id, name, phone, email)
 
     private fun peopleIn(record: RemoteRecord): Set<String> = when (record) {
         is GroupRecord -> record.members.toSet() + record.admin
@@ -193,8 +280,11 @@ class RemoteGroupRepository(
         is MessageRecord -> setOf(record.from)
     }
 
-    /** Counts unread and raises a [GroupEvent] for a record someone else created. */
-    private fun announce(record: RemoteRecord) {
+    /**
+     * Counts unread and raises a [GroupEvent] for a record someone else created. [names] has
+     * group names that may not have reached [groups] yet.
+     */
+    private fun announce(record: RemoteRecord, names: Map<String, String>) {
         val me = me
         val author = when (record) {
             is GroupRecord -> record.admin
@@ -203,9 +293,9 @@ class RemoteGroupRepository(
             is MessageRecord -> record.from
         }
         if (author == me) return
-        val groupId = if (record is GroupRecord) record.id else groupOf(record)
+        val groupId = groupOf(record)
         mutate { s -> s.copy(unread = s.unread + (groupId to (s.unread[groupId] ?: 0) + 1)) }
-        val groupName = group(groupId)?.name ?: return
+        val groupName = names[groupId] ?: group(groupId)?.name ?: return
         val event = when (record) {
             is GroupRecord -> GroupEvent.AddedToGroup(groupId, groupName, person(author).shortName)
 
@@ -248,39 +338,40 @@ class RemoteGroupRepository(
 
     // Writes
 
-    /** Shows [record] at once, then sends it in the background until the server has it. */
-    private fun write(record: RemoteRecord) {
+    /**
+     * Saves [record] in the outbox and asks for it to be sent; the worker sends it. It shows as
+     * Pending once it is in the database (a few milliseconds), so Pending always means it would
+     * survive the app being killed. Nothing here waits for the network.
+     */
+    private fun write(record: RemoteRecord, label: String) {
         val scope = sessionScope ?: return
-        val k = key(record)
-        mutate { s ->
-            s.copy(
-                records = s.records + (k to record),
-                pending =
-                s.pending + (k to record)
-            )
-        }
+        val now = clock()
+        val entry = OutboxEntry(
+            id = record.id,
+            owner = me,
+            seq = nextSeq(now),
+            json = RecordJson.stored(record),
+            label = label,
+            firstAttemptAt = now,
+            nextAttemptAt = now
+        )
         scope.launch {
-            // One write at a time, in the order they were made: a payment needs its expense.
-            outbox.withLock {
-                var backoff = retry.minMillis
-                while (true) {
-                    try {
-                        remote.create(record)
-                        mutate { s -> s.copy(pending = s.pending - k) }
-                        return@withLock
-                    } catch (e: HttpException) {
-                        if (!e.isTransient) {
-                            // Rejected (e.g. by an access rule); retrying won't help.
-                            mutate { s -> s.copy(records = s.records - k, pending = s.pending - k) }
-                            return@withLock
-                        }
-                    } catch (e: IOException) {
-                        // Offline or timed out: try again shortly.
-                    }
-                    delay(backoff)
-                    backoff = retry.next(backoff)
-                }
-            }
+            outbox.insert(entry)
+            scheduler.syncNow()
+        }
+    }
+
+    /** Send order, kept across restarts: later than anything already in the outbox. */
+    private fun nextSeq(now: Long): Long = synchronized(lock) {
+        lastSeq = maxOf(lastSeq + 1, now * 1_000)
+        lastSeq
+    }
+
+    override fun retry(itemId: String) {
+        val scope = sessionScope ?: return
+        val owner = me
+        scope.launch {
+            if (outbox.retry(owner, itemId, clock()) > 0) scheduler.syncNow()
         }
     }
 
@@ -301,12 +392,14 @@ class RemoteGroupRepository(
             members = listOf(me) + memberIds.filter { it != me }.distinct(),
             created = clock()
         )
-        write(record)
+        write(record, record.name)
         return record.id
     }
 
-    override fun sendText(groupId: String, text: String) =
-        write(MessageRecord(RecordJson.newId(), groupId, me, text.trim(), clock()))
+    override fun sendText(groupId: String, text: String) {
+        val record = MessageRecord(RecordJson.newId(), groupId, me, text.trim(), clock())
+        write(record, "“${record.text.take(40)}”")
+    }
 
     override fun sendImage(groupId: String, uri: String) = Unit
 
@@ -321,21 +414,20 @@ class RemoteGroupRepository(
     ) {
         val amountOre = (total * 100).roundToLong()
         val now = clock()
-        write(
-            ExpenseRecord(
-                id = RecordJson.newId(),
-                group = groupId,
-                creator = me,
-                title = title.trim(),
-                amountOre = amountOre,
-                payer = payer,
-                method = method.name.lowercase(),
-                date = now,
-                participants = participants,
-                shares = shares?.let { toOre(it, participants, amountOre, payer) },
-                created = now
-            )
+        val record = ExpenseRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            creator = me,
+            title = title.trim(),
+            amountOre = amountOre,
+            payer = payer,
+            method = method.name.lowercase(),
+            date = now,
+            participants = participants,
+            shares = shares?.let { toOre(it, participants, amountOre, payer) },
+            created = now
         )
+        write(record, "${record.title} · ${format(total)}")
     }
 
     override fun pay(groupId: String, expenseId: String, personId: String) {
@@ -345,17 +437,17 @@ class RemoteGroupRepository(
         val expense = g.messages.filterIsInstance<Message.Expense>()
             .firstOrNull { it.id == expenseId } ?: return
         if (personId in expense.paid || personId !in expense.participants) return
-        write(
-            PaymentRecord(
-                id = RecordJson.newId(),
-                group = groupId,
-                expense = expenseId,
-                from = personId,
-                to = expense.payer,
-                amountOre = (Ledger.share(expense, personId) * 100).roundToLong(),
-                created = clock()
-            )
+        val amount = Ledger.share(expense, personId)
+        val record = PaymentRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            expense = expenseId,
+            from = personId,
+            to = expense.payer,
+            amountOre = (amount * 100).roundToLong(),
+            created = clock()
         )
+        write(record, "Payment for ${expense.title} · ${format(amount)}")
     }
 
     // The jackpot isn't stored on the server yet.
@@ -406,24 +498,34 @@ class RemoteGroupRepository(
     private fun mutate(transform: (State) -> State) = synchronized(lock) {
         state = transform(state)
         _groups.value = assemble(state)
+        _syncState.value = _syncState.value.copy(lastSyncedAt = state.lastSyncedAt)
     }
 
-    private fun key(record: RemoteRecord) = key(record.collection, record.id)
-    private fun key(collection: String, id: String) = "$collection/$id"
-
-    /** Turns the flat server records into the [Group]s the screens show. */
+    /** Turns the flat records (confirmed and queued) into the [Group]s the screens show. */
     private fun assemble(s: State): List<Group> {
         val me = s.userId
-        val items = s.records.values.filter { it !is GroupRecord }.groupBy(::groupOf)
-        val paymentsByExpense = s.records.values.filterIsInstance<PaymentRecord>()
-            .groupBy { it.expense }
+        val queued = s.outbox
+            .mapNotNull { entry -> RecordJson.stored(entry.json)?.let { it to entry.status } }
+            // Once the server has it (e.g. the realtime echo), the cache's copy wins.
+            .filter { (record, _) -> record.key !in s.records }
+        val status = queued.associate { (record, outboxStatus) ->
+            record.key to when (outboxStatus) {
+                OutboxStatus.PENDING -> SyncStatus.PENDING
+                OutboxStatus.FAILED -> SyncStatus.FAILED
+            }
+        }
+        fun statusOf(r: RemoteRecord) = status[r.key] ?: SyncStatus.SYNCED
+
+        val all = s.records.values + queued.map { it.first }
+        val items = all.filter { it !is GroupRecord }.groupBy(::groupOf)
+        val paymentsByExpense = all.filterIsInstance<PaymentRecord>().groupBy { it.expense }
 
         fun name(id: String) = s.users[id]?.name?.trim().orEmpty().ifEmpty { "Someone" }
         fun who(id: String) = if (id == me) "You" else name(id).substringBefore(' ')
         fun whom(id: String) = if (id == me) "you" else name(id).substringBefore(' ')
 
-        return s.records.values.filterIsInstance<GroupRecord>().map { g ->
-            val timeline = items[g.id].orEmpty().sortedBy(::createdOf)
+        return all.filterIsInstance<GroupRecord>().map { g ->
+            val timeline = items[g.id].orEmpty().sortedBy { it.created }
             val messages = buildList {
                 add(Message.System("${g.id}-created", "${who(g.admin)} created the group"))
                 if (g.description.isNotBlank()) {
@@ -431,19 +533,24 @@ class RemoteGroupRepository(
                 }
                 timeline.forEach { r ->
                     when (r) {
-                        is ExpenseRecord -> add(r.toMessage(paymentsByExpense[r.id].orEmpty()))
+                        is ExpenseRecord -> add(
+                            r.toMessage(paymentsByExpense[r.id].orEmpty(), statusOf(r))
+                        )
+
                         is PaymentRecord -> add(
                             Message.System(
                                 r.id,
-                                "${who(r.from)} paid ${whom(r.to)} ${format(r.amountOre / 100.0)}"
+                                "${who(r.from)} paid ${whom(r.to)} ${format(r.amountOre / 100.0)}",
+                                statusOf(r)
                             )
                         )
-                        is MessageRecord -> add(Message.Text(r.id, r.from, r.text))
+
+                        is MessageRecord -> add(Message.Text(r.id, r.from, r.text, statusOf(r)))
                         is GroupRecord -> Unit
                     }
                 }
             }
-            val updated = maxOf(g.created, timeline.lastOrNull()?.let(::createdOf) ?: 0)
+            val updated = maxOf(g.created, timeline.lastOrNull()?.created ?: 0)
             Group(
                 id = g.id,
                 name = g.name,
@@ -454,19 +561,16 @@ class RemoteGroupRepository(
                 updated = updated,
                 whenLabel = whenLabel(updated),
                 unread = s.unread[g.id] ?: 0,
-                messages = messages
+                messages = messages,
+                sync = statusOf(g)
             )
         }.sortedByDescending { it.updated }
     }
 
-    private fun createdOf(record: RemoteRecord): Long = when (record) {
-        is GroupRecord -> record.created
-        is ExpenseRecord -> record.created
-        is PaymentRecord -> record.created
-        is MessageRecord -> record.created
-    }
-
-    private fun ExpenseRecord.toMessage(payments: List<PaymentRecord>): Message.Expense {
+    private fun ExpenseRecord.toMessage(
+        payments: List<PaymentRecord>,
+        sync: SyncStatus
+    ): Message.Expense {
         val fractions = shares?.let { s ->
             participants.associateWith { (s[it] ?: 0L).toDouble() / amountOre.coerceAtLeast(1) }
         }
@@ -487,7 +591,8 @@ class RemoteGroupRepository(
             participants = participants,
             shares = fractions,
             paid = payments.map { it.from }.toSet() + covered,
-            timestamp = created
+            timestamp = created,
+            sync = sync
         )
     }
 
