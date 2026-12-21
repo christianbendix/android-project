@@ -198,7 +198,40 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: ./gradlew connectedDebugAndroidTest --stacktrace
+          # One line: the runner stops at the first failing line, and the timings are
+          # wanted from a failing run too. -v raw keeps only the message.
+          script: >-
+            adb logcat -c;
+            ./gradlew connectedDebugAndroidTest --stacktrace; status=$?;
+            adb logcat -d -v raw -s ReliabilityTiming:I | grep '|' > reliability-timings.txt;
+            exit $status
+
+      # T1-T4 (app/src/androidTest/.../reliability) log what they measured. Shown on the
+      # run's summary page and kept as an artifact, so the report can quote real numbers.
+      - name: Reliability timings
+        if: always()
+        run: |
+          {
+            echo "### Reliability scenarios T1-T4 (API 34 emulator)"
+            echo
+            echo "| Test | Step | Measured | Limit |"
+            echo "| --- | --- | --- | --- |"
+            if [ -s reliability-timings.txt ]; then
+              awk -F' [|] ' '{ printf "| %s | %s | %s | %s |\n", $1, $2, $3, ($4 == "" ? "-" : $4) }' \
+                reliability-timings.txt
+            else
+              echo "| - | no timings recorded | - | - |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reliability timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reliability-timings
+          path: reliability-timings.txt
+          if-no-files-found: ignore
+          retention-days: 90
 
       - name: Upload instrumented test reports
         if: failure()
