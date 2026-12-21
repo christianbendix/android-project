@@ -39,6 +39,11 @@ location /api/realtime {
 }
 ```
 
+## Checking a fresh server
+
+`python3 backend/scripts/check_fresh_server.py` builds a throwaway server from this folder, seeds
+it, and checks who can see whom. Run it after changing a migration.
+
 ## Access rules in short
 
 - A user sees themselves and the people they share a group with. Anyone else is found only by

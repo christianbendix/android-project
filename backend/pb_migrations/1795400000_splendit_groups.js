@@ -15,13 +15,8 @@ migrate((app) => {
     pattern: "^\\+[1-9][0-9]{6,14}$",
   }))
   users.addIndex("idx_users_phone", true, "phone", "phone != ''")
-  // You can see yourself and the people you share a group with. Finding someone new goes
-  // through /api/splendit/lookup (pb_hooks/lookup.pb.js), which needs an exact phone or email.
-  const sharesAGroup =
-    "id = @request.auth.id || " +
-    "(@collection.groups.members.id ?= id && @collection.groups.members.id ?= @request.auth.id)"
-  users.listRule = sharesAGroup
-  users.viewRule = sharesAGroup
+  // Who can see whom is set in 1795500000_users_see_group_members.js: that rule refers to
+  // groups, which does not exist yet at this point.
   app.save(users)
 
   const autodates = [
