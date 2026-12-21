@@ -1,8 +1,5 @@
 package com.example.splendit.data.model
 
-/** The signed-in user always has this id. Everyone else is a friend or an SMS invite. */
-const val ME = "me"
-
 data class Person(
     val id: String,
     val fullName: String,
@@ -36,18 +33,40 @@ data class Jackpot(
     fun ratingOf(personId: String): Double = ratings[personId] ?: 3.0
 }
 
+/**
+ * Where a write the user made has got to. Everything that came from the server is [SYNCED];
+ * [PENDING] is saved on the phone and waiting to be sent; [FAILED] gave up after 24 hours and
+ * waits for the user to retry it.
+ */
+enum class SyncStatus { PENDING, SYNCED, FAILED }
+
 sealed interface Message {
-    val id: Long
+    val id: String
+    val sync: SyncStatus
 
-    data class System(override val id: Long, val text: String) : Message
+    data class System(
+        override val id: String,
+        val text: String,
+        override val sync: SyncStatus = SyncStatus.SYNCED
+    ) : Message
 
-    data class Text(override val id: Long, val from: String, val text: String) : Message
+    data class Text(
+        override val id: String,
+        val from: String,
+        val text: String,
+        override val sync: SyncStatus = SyncStatus.SYNCED
+    ) : Message
 
     /** [uri] is null for the bundled demo photo. */
-    data class Image(override val id: Long, val from: String, val uri: String?) : Message
+    data class Image(
+        override val id: String,
+        val from: String,
+        val uri: String?,
+        override val sync: SyncStatus = SyncStatus.SYNCED
+    ) : Message
 
     data class Expense(
-        override val id: Long,
+        override val id: String,
         val from: String,
         val title: String,
         val total: Double,
@@ -57,7 +76,8 @@ sealed interface Message {
         /** Fraction of [total] per participant. Null means an equal split. */
         val shares: Map<String, Double>? = null,
         val paid: Set<String> = emptySet(),
-        val timestamp: Long
+        val timestamp: Long,
+        override val sync: SyncStatus = SyncStatus.SYNCED
     ) : Message
 }
 
@@ -65,14 +85,17 @@ data class Group(
     val id: String,
     val name: String,
     val initials: String,
+    val description: String = "",
     val photoUri: String? = null,
     val members: List<String>,
+    /** The admin: the only member who can edit the group. */
     val createdBy: String,
     val updated: Long,
     val whenLabel: String,
     val unread: Int = 0,
     val jackpot: Jackpot? = null,
-    val messages: List<Message>
+    val messages: List<Message>,
+    val sync: SyncStatus = SyncStatus.SYNCED
 )
 
 data class AppSettings(

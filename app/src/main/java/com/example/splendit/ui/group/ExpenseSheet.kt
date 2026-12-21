@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -110,7 +111,7 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
                 onValueChange = viewModel::onTitleChange,
                 placeholder = "Dinner at Gasoline Grill",
                 background = MaterialTheme.colorScheme.background,
-                modifier = Modifier.fillMaxWidth().padding(top = 5.dp)
+                modifier = Modifier.fillMaxWidth().padding(top = 5.dp).testTag(TITLE_FIELD)
             )
         }
         Participants(sheet, viewModel)
@@ -122,6 +123,10 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
         PrimaryButton(sheet.continueLabel, viewModel::startGame, enabled = sheet.canContinue)
     }
 }
+
+/** For UI tests: the fields have no visible label of their own. */
+const val AMOUNT_FIELD = "expense_amount"
+const val TITLE_FIELD = "expense_title"
 
 @Composable
 private fun Label(text: String, modifier: Modifier = Modifier) {
@@ -147,7 +152,7 @@ private fun AmountField(sheet: ExpenseSheetUiState, onChange: (String) -> Unit) 
                     textAlign = TextAlign.End,
                     color = MaterialTheme.colorScheme.onSurface
                 ),
-                modifier = Modifier.width(180.dp),
+                modifier = Modifier.width(180.dp).testTag(AMOUNT_FIELD),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterEnd) {
                         if (sheet.draft.amount.isEmpty()) {

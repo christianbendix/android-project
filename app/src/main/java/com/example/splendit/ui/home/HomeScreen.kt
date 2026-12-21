@@ -41,11 +41,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.splendit.R
+import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.ui.components.Avatar
 import com.example.splendit.ui.components.CircleIconButton
+import com.example.splendit.ui.components.OfflineBanner
 import com.example.splendit.ui.components.SegmentedPills
 import com.example.splendit.ui.components.SwIcon
 import com.example.splendit.ui.components.SwTextField
+import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.components.Tag
 import com.example.splendit.ui.theme.SplenditTheme
 import com.example.splendit.ui.theme.Sw
@@ -64,7 +67,8 @@ fun HomeScreen(
         onQueryChange = viewModel::onQueryChange,
         onFilterChange = viewModel::onFilterChange,
         onOpenGroup = onOpenGroup,
-        onCreateGroup = onCreateGroup
+        onCreateGroup = onCreateGroup,
+        onRetry = viewModel::retry
     )
 }
 
@@ -75,7 +79,8 @@ fun HomeContent(
     onQueryChange: (String) -> Unit,
     onFilterChange: (HomeFilter) -> Unit,
     onOpenGroup: (String) -> Unit,
-    onCreateGroup: () -> Unit
+    onCreateGroup: () -> Unit,
+    onRetry: (String) -> Unit = {}
 ) {
     LazyColumn(
         modifier = Modifier
@@ -90,6 +95,7 @@ fun HomeContent(
         ),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
+        state.offlineBanner?.let { item { OfflineBanner(it) } }
         item { Greeting(state.userName, state.userInitials) }
         item {
             SwTextField(
@@ -127,7 +133,7 @@ fun HomeContent(
             }
         }
         items(state.groups, key = { it.id }) { row ->
-            GroupRowItem(row, onClick = { onOpenGroup(row.id) })
+            GroupRowItem(row, onClick = { onOpenGroup(row.id) }, onRetry = { onRetry(row.id) })
         }
         if (state.groups.isEmpty()) {
             item {
@@ -257,7 +263,7 @@ private fun RecentBills(recent: List<RecentBill>, onOpenGroup: (String) -> Unit)
 }
 
 @Composable
-private fun GroupRowItem(row: GroupRow, onClick: () -> Unit) {
+private fun GroupRowItem(row: GroupRow, onClick: () -> Unit, onRetry: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -297,6 +303,7 @@ private fun GroupRowItem(row: GroupRow, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (row.sync != SyncStatus.SYNCED) SyncChip(row.sync, onRetry)
         }
         Column(
             horizontalAlignment = Alignment.End,

@@ -28,9 +28,33 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
 
 - **Model** — `data/` and `domain/`. `GroupRepository` is the single source of
   truth and the only place group data changes; it exposes `StateFlow`s.
-  `InMemoryGroupRepository` holds seeded dummy data (`SeedData`). `domain/`
-  (`Ledger`, `ExpenseDraft`, `Wheel`) is pure Kotlin with no Android types, so
-  debt and split rules are unit tested on the JVM.
+  The signed-in app uses `OfflineGroupRepository`: it follows the session,
+  reads everything from Room (`data/local/`, `SpentItDatabase`), loads from
+  PocketBase through `GroupRemote` (`data/remote/`) into that cache, applies
+  realtime (SSE) changes, and clears the cache on logout. Writes go into the
+  outbox table with a client-chosen id; it never sends them itself (see
+  **Sync**). `InMemoryGroupRepository`
+  with `SeedData` is only for unit tests, UI tests and previews. `domain/`
+  (`Ledger`, `ExpenseDraft`, `Wheel`, `Phone`) is pure Kotlin with no Android
+  types, so debt and split rules are unit tested on the JVM.
+- **The signed-in user** is `GroupRepository.me` (the session's user id).
+  There is no global "me" constant: pass `me` into `Ledger` and `ExpenseDraft`.
+  `SeedData.ME` exists only for the seeded test data.
+- **Money** is `Double` kroner in the UI and domain, and whole øre (`Long`) on
+  the server; convert only in `OfflineGroupRepository`/`RecordJson`.
+- **Sync** — `data/sync/`. `OutboxSyncer` sends the outbox oldest first;
+  `SyncWorker` (WorkManager, unique work `outbox-sync`, network constraint)
+  runs it and schedules its own next run from `Backoff` (5 s doubling to
+  5 min; failed after 24 h). WorkManager's own backoff starts at 10 s, so don't
+  switch to `Result.retry()`. `ConnectivityObserver` drives the offline banner
+  and makes queued writes due at once when the phone comes back online.
+  `AndroidSyncNotifier` tells the user when a write that had failed gets
+  through. `SyncStatus` (Pending / Synced / Failed) is on `Message` and `Group`;
+  only show Pending once the outbox row is committed, so Pending always means
+  "survives the app being killed".
+- **Room** — the schema is exported to `app/schemas/` and checked in. A schema
+  change bumps the `@Database` version and adds a migration with a test; never
+  `fallbackToDestructiveMigration`, it would drop unsent writes.
 - **ViewModel** — one per screen under `ui/<screen>/`. Private
   `MutableStateFlow`, public read-only `StateFlow<…UiState>`, state changed only
   through public functions. Timed game logic (wheel spin, card reveal, jackpot
@@ -53,17 +77,41 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   then the nav graph. Routing follows `AuthRepository.session`, so logging out
   anywhere (Profile does it) returns to login; don't add login routes to the
   `NavHost`. Read the signed-in user from `session`, not from `SeedData`.
-- **UI tests** — the app starts at login on a fresh device. Tests that need a
-  signed-in user declare `FakeAuthRule` with `@get:Rule(order = 0)` before the
-  activity rule; never hit the real backend from `connectedDebugAndroidTest`.
+- **UI tests** — the app starts at login on a fresh device. Every UI test
+  declares `FakeAuthRule` with `@get:Rule(order = 0)` before the activity rule:
+  it swaps in a fake auth repository and an `InMemoryGroupRepository` with the
+  seeded groups, so `connectedDebugAndroidTest` never hits the real backend.
+  `AppContainer.groupRepository` is created on first read, so never read it in
+  a test before swapping it — the real one connects to the server.
   CI's emulator has a much smaller screen than a dev phone: scroll a list item
   into view (`performScrollTo` / `performScrollToNode`) before asserting or
-  clicking it. Check locally with `adb shell wm size 480x800` and
+  clicking it — also items at the top of a list you come back to, since Home
+  keeps its scroll position. After a tap that changes screen, `waitUntil` the
+  next screen's content before using it. On CI (API 34) the first tap after
+  the activity starts was once lost; where the tap itself isn't under test,
+  use `performSemanticsAction(SemanticsActions.OnClick)`. Check locally with `adb shell wm size 480x800` and
   `adb shell wm density 240` (`reset` both afterwards).
+- **Backend** — `backend/`: PocketBase migrations (schema and access rules),
+  the `lookup` hook, and the demo seed script. A schema change is a new file in
+  `backend/pb_migrations/`, never an edit to one that has run. `DEMO.md` is the
+  three-emulator run-through.
+- **Notifications** — `GroupNotifier` turns `GroupRepository.events` (changes
+  by other members) into local notifications; tapping one opens the group via
+  `MainActivity` → `SplitwheelApp(openGroupId)`. Sync notices use their own
+  "Sync" channel (`AndroidSyncNotifier`).
+- **Reliability tests** — JVM: `OfflineGroupRepositoryTest`,
+  `OutboxSyncerTest`, `BackoffTest` and `SyncStatusViewModelTest` run on virtual
+  time with `FakeDatabase` and `TestSyncScheduler`. Device:
+  `androidTest/.../reliability/` holds the report's scenarios T1–T4 on the real
+  stack (Room on disk, WorkManager, notification) through `ReliabilityRig`;
+  only the server (`ScriptedRemote`) is scripted. They log measured times with
+  `Timings.report`, which CI puts in the job summary — the report quotes those
+  numbers, so change a scenario and the report together.
 
-The reliability QA (offline cache, background retry, request status) is not
-built yet: it belongs behind `GroupRepository` (e.g. Room + WorkManager) so the
-ViewModels do not change.
+Reliability QA status: offline reads (Room cache), persistent outbox with
+background retry and backoff (WorkManager), client ids, Pending / Synced /
+Failed chips with manual retry, offline banner, and the "sent after retrying"
+notice are built and covered by T1–T4. Not built: conflict handling (#46).
 
 ## Conventions
 

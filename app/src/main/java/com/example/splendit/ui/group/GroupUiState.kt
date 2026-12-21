@@ -3,30 +3,41 @@ package com.example.splendit.ui.group
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.SplitMode
+import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.ExpenseDraft
 
-/** One row of the group chat, already formatted for display. */
+/**
+ * One row of the group chat, already formatted for display. [sync] is set on my own writes
+ * (null: no status chip).
+ */
 sealed interface ChatItem {
-    val id: Long
+    val id: String
+    val sync: SyncStatus?
 
-    data class System(override val id: Long, val text: String) : ChatItem
+    data class System(
+        override val id: String,
+        val text: String,
+        override val sync: SyncStatus? = null
+    ) : ChatItem
 
     data class Bubble(
-        override val id: Long,
+        override val id: String,
         val mine: Boolean,
         val sender: String?,
-        val text: String
+        val text: String,
+        override val sync: SyncStatus? = null
     ) : ChatItem
 
     data class Photo(
-        override val id: Long,
+        override val id: String,
         val mine: Boolean,
         val sender: String?,
-        val uri: String?
+        val uri: String?,
+        override val sync: SyncStatus? = null
     ) : ChatItem
 
     data class Bill(
-        override val id: Long,
+        override val id: String,
         val mine: Boolean,
         val sender: String?,
         val method: String,
@@ -39,7 +50,8 @@ sealed interface ChatItem {
         /** Non-null when I can pay my share from the card. */
         val payLabel: String?,
         /** Non-null when the bill is done from my point of view. */
-        val doneLabel: String?
+        val doneLabel: String?,
+        override val sync: SyncStatus? = null
     ) : ChatItem
 }
 
@@ -125,10 +137,13 @@ data class GameUiState(
 
 data class GroupUiState(
     val found: Boolean = false,
+    /** "Offline · last synced 14:05", or null when online. */
+    val offlineBanner: String? = null,
     val name: String = "",
     val initials: String = "",
     val photoUri: String? = null,
     val memberNames: String = "",
+    val canSendPhotos: Boolean = true,
     val memberStack: List<Person> = emptyList(),
     val balanceText: String = "",
     val balanceTone: BalanceTone = BalanceTone.SETTLED,

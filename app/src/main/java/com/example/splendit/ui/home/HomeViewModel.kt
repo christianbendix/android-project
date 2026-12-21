@@ -8,11 +8,12 @@ import com.example.splendit.auth.AuthRepository
 import com.example.splendit.auth.Session
 import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.model.Group
-import com.example.splendit.data.model.ME
 import com.example.splendit.data.model.Message
+import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.Ledger
 import com.example.splendit.ui.authRepository
 import com.example.splendit.ui.groupRepository
+import com.example.splendit.ui.offlineBanner
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,10 +45,14 @@ data class GroupRow(
     val hasUnread: Boolean,
     val jackpotTag: String?,
     val balanceLabel: String,
-    val balanceKind: BalanceKind
+    val balanceKind: BalanceKind,
+    /** A group I created that the server hasn't confirmed yet shows Pending or Failed. */
+    val sync: SyncStatus = SyncStatus.SYNCED
 )
 
 data class HomeUiState(
+    /** "Offline · last synced 14:05", or null when online. */
+    val offlineBanner: String? = null,
     val userName: String = "",
     val userInitials: String = "",
     val netLabel: String = "",
@@ -66,8 +71,14 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
     private val filter = MutableStateFlow(HomeFilter.ALL)
 
     val uiState: StateFlow<HomeUiState> =
-        combine(repository.groups, query, filter, authRepository.session) { g, q, f, s ->
-            buildState(g, q, f, s)
+        combine(
+            repository.groups,
+            query,
+            filter,
+            authRepository.session,
+            repository.syncState
+        ) { g, q, f, s, sync ->
+            buildState(g, q, f, s).copy(offlineBanner = offlineBanner(sync))
         }
             .stateIn(
                 scope = viewModelScope,
@@ -83,6 +94,9 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
         filter.value = value
     }
 
+    /** Sends a group that failed to reach the server again. */
+    fun retry(groupId: String) = repository.retry(groupId)
+
     private fun buildState(
         groups: List<Group>,
         q: String,
@@ -90,7 +104,8 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
         session: Session?
     ): HomeUiState {
         val fmt = repository::format
-        val balances = groups.associate { it.id to Ledger.balance(it) }
+        val me = repository.me
+        val balances = groups.associate { it.id to Ledger.balance(it, me) }
         val owed = balances.values.filter { it > 0 }.sum()
         val owe = -balances.values.filter { it < 0 }.sum()
         val net = owed - owe
@@ -100,8 +115,8 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
             .sortedByDescending { (_, e) -> e.timestamp }
             .take(6)
             .map { (g, e) ->
-                val mine = e.payer == ME
-                val paid = ME in e.paid || ME !in e.participants
+                val mine = e.payer == me
+                val paid = me in e.paid || me !in e.participants
                 RecentBill(
                     groupId = g.id,
                     groupName = g.name,
@@ -110,7 +125,7 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
                     status = when {
                         mine -> "You paid"
                         paid -> "Settled"
-                        else -> "You owe ${fmt(Ledger.share(e, ME))}"
+                        else -> "You owe ${fmt(Ledger.share(e, me))}"
                     },
                     highlight = mine || !paid
                 )
@@ -122,8 +137,8 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
             .filter {
                 when (f) {
                     HomeFilter.ALL -> true
-                    HomeFilter.CREATED -> it.createdBy == ME
-                    HomeFilter.JOINED -> it.createdBy != ME
+                    HomeFilter.CREATED -> it.createdBy == me
+                    HomeFilter.JOINED -> it.createdBy != me
                 }
             }
             .filter { needle.isEmpty() || it.name.lowercase().contains(needle) }
@@ -149,7 +164,8 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
                         b >= 1 -> BalanceKind.OWED
                         b <= -1 -> BalanceKind.OWE
                         else -> BalanceKind.SETTLED
-                    }
+                    },
+                    sync = g.sync
                 )
             }
 
@@ -168,8 +184,9 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
     }
 
     private fun preview(g: Group): String {
+        val me = repository.me
         val m = g.messages.lastOrNull { it !is Message.System } ?: g.messages.lastOrNull()
-        fun who(from: String) = if (from == ME) "You" else repository.person(from).shortName
+        fun who(from: String) = if (from == me) "You" else repository.person(from).shortName
         return when (m) {
             is Message.Text -> "${who(m.from)}: ${m.text}"
             is Message.Image -> "${who(m.from)} sent a photo"
