@@ -1,6 +1,5 @@
 package com.example.splendit.ui.home
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -20,9 +20,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,8 +44,8 @@ import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.ui.components.Avatar
 import com.example.splendit.ui.components.CircleIconButton
 import com.example.splendit.ui.components.OfflineBanner
+import com.example.splendit.ui.components.PrimaryButton
 import com.example.splendit.ui.components.SegmentedPills
-import com.example.splendit.ui.components.SwIcon
 import com.example.splendit.ui.components.SwTextField
 import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.components.Tag
@@ -98,23 +97,11 @@ fun HomeContent(
         state.offlineBanner?.let { item { OfflineBanner(it) } }
         item { Greeting(state.userName, state.userInitials) }
         item {
-            SwTextField(
-                value = state.query,
-                onValueChange = onQueryChange,
-                placeholder = stringResource(R.string.search_groups),
-                leadingIcon = R.drawable.ic_search,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-        item {
             BalanceCard(
                 state = state,
-                onCreateGroup = onCreateGroup,
                 onSettleUp = { state.owingGroupId?.let(onOpenGroup) }
             )
         }
-        item { RecentBills(state.recent, onOpenGroup) }
         item {
             Row(
                 Modifier.fillMaxWidth(),
@@ -125,17 +112,33 @@ fun HomeContent(
                     stringResource(R.string.your_groups),
                     style = MaterialTheme.typography.titleMedium
                 )
-                SegmentedPills(
-                    options = HomeFilter.entries.map { it to it.label },
-                    selected = state.filter,
-                    onSelect = onFilterChange
+                if (state.manyGroups) {
+                    SegmentedPills(
+                        options = HomeFilter.entries.map { it to it.label },
+                        selected = state.filter,
+                        onSelect = onFilterChange
+                    )
+                }
+            }
+        }
+        if (state.manyGroups) {
+            item {
+                SwTextField(
+                    value = state.query,
+                    onValueChange = onQueryChange,
+                    placeholder = stringResource(R.string.search_groups),
+                    leadingIcon = R.drawable.ic_search,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
         items(state.groups, key = { it.id }) { row ->
             GroupRowItem(row, onClick = { onOpenGroup(row.id) }, onRetry = { onRetry(row.id) })
         }
-        if (state.groups.isEmpty()) {
+        if (state.groupCount == 0) {
+            item { PrimaryButton(stringResource(R.string.create_group), onCreateGroup) }
+        } else if (state.groups.isEmpty()) {
             item {
                 Text(
                     stringResource(R.string.no_groups_match),
@@ -144,6 +147,8 @@ fun HomeContent(
                 )
             }
         }
+        // With one group, its bills are one tap away and Recent only repeats them.
+        if (state.groupCount > 1) item { RecentBills(state.recent, onOpenGroup) }
     }
 }
 
@@ -165,7 +170,7 @@ private fun Greeting(name: String, initials: String) {
 }
 
 @Composable
-private fun BalanceCard(state: HomeUiState, onCreateGroup: () -> Unit, onSettleUp: () -> Unit) {
+private fun BalanceCard(state: HomeUiState, onSettleUp: () -> Unit) {
     val onCard = MaterialTheme.colorScheme.surface
     Column(
         modifier = Modifier
@@ -181,41 +186,49 @@ private fun BalanceCard(state: HomeUiState, onCreateGroup: () -> Unit, onSettleU
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            stringResource(R.string.net_balance).uppercase(),
+            stringResource(
+                when {
+                    state.netOwed < 0 -> R.string.you_owe
+                    state.netOwed > 0 -> R.string.you_are_owed
+                    else -> R.string.all_settled
+                }
+            ).uppercase(),
             style = MaterialTheme.typography.labelSmall,
             color = Sw.colors.accent900
         )
         Text(state.netLabel, style = MaterialTheme.typography.headlineLarge, color = onCard)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("Owed to you ${state.owedLabel}", fontSize = 12.sp, color = Sw.colors.accent900)
-            Text("You owe ${state.oweLabel}", fontSize = 12.sp, color = Sw.colors.accent900)
+        // The two sides only add something when there is money both ways.
+        if (state.isOwed && state.owingGroupId != null) {
+            Text(
+                "Owed to you ${state.owedLabel} · You owe ${state.oweLabel}",
+                fontSize = 13.sp,
+                color = Sw.colors.accent900
+            )
         }
-        Spacer(Modifier.size(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CardPill(stringResource(R.string.new_group), onCreateGroup, R.drawable.ic_plus)
-            CardPill(stringResource(R.string.settle_up), onSettleUp)
+        if (state.owingGroupId != null) {
+            Spacer(Modifier.size(12.dp))
+            PayNowButton(onSettleUp)
         }
     }
 }
 
+/** The one thing to do on this screen when I owe money, so it is the one solid button. */
 @Composable
-private fun CardPill(text: String, onClick: () -> Unit, icon: Int? = null) {
-    val fg = MaterialTheme.colorScheme.surface
-    OutlinedButton(
+private fun PayNowButton(onClick: () -> Unit) {
+    Button(
         onClick = onClick,
         shape = CircleShape,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.White.copy(alpha = 0.14f),
-            contentColor = fg
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = Sw.colors.accent300
         ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+        modifier = Modifier.fillMaxWidth().height(48.dp)
     ) {
-        if (icon != null) {
-            SwIcon(icon, size = 15.dp, tint = fg)
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(text, fontSize = 14.sp)
+        Text(
+            stringResource(R.string.see_and_pay),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 
@@ -255,7 +268,7 @@ private fun RecentBills(recent: List<RecentBill>, onOpenGroup: (String) -> Unit)
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(bill.amount, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                    Tag(bill.status, accent = bill.highlight)
+                    Tag(bill.status, accent = bill.highlight, strong = bill.owe)
                 }
             }
         }
@@ -267,9 +280,11 @@ private fun GroupRowItem(row: GroupRow, onClick: () -> Unit, onRetry: () -> Unit
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .shadow(1.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -321,16 +336,20 @@ private fun GroupRowItem(row: GroupRow, onClick: () -> Unit, onRetry: () -> Unit
                 }
                 Text(row.whenLabel, fontSize = 11.sp, color = Sw.colors.neutral500)
             }
-            Text(
-                row.balanceLabel,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = when (row.balanceKind) {
-                    BalanceKind.OWED -> Sw.colors.accent300
-                    BalanceKind.OWE -> Sw.colors.neutral200
-                    BalanceKind.SETTLED -> Sw.colors.neutral600
-                }
-            )
+            if (row.balanceKind == BalanceKind.OWE) {
+                Tag(row.balanceLabel, strong = true)
+            } else {
+                Text(
+                    row.balanceLabel,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (row.balanceKind == BalanceKind.OWED) {
+                        Sw.colors.accent300
+                    } else {
+                        Sw.colors.neutral600
+                    }
+                )
+            }
         }
     }
 }
@@ -343,7 +362,8 @@ private fun HomePreview() {
             state = HomeUiState(
                 userName = "Peter",
                 userInitials = "PH",
-                netLabel = "+1.430 kr",
+                netLabel = "1.430 kr",
+                netOwed = 1,
                 owedLabel = "1.880 kr",
                 oweLabel = "450 kr",
                 recent = listOf(

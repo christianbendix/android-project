@@ -166,7 +166,10 @@ class GroupViewModelTest {
         vm.onSplitModeChange(SplitMode.PERCENT)
         vm.coverFor("lucas")
         vm.startGame()
-        assertEquals(GamePhase.DONE, vm.uiState.value.game!!.phase)
+        val confirm = vm.uiState.value.game!!
+        assertEquals(GamePhase.DONE, confirm.phase)
+        // I cover half, so the others send me the other half.
+        assertEquals("200 kr", confirm.getBack)
         vm.postExpense()
 
         val bill = repo.group("g2")!!.messages.last() as Message.Expense

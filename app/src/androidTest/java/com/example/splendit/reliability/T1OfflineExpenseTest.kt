@@ -71,7 +71,7 @@ class T1OfflineExpenseTest {
         compose.onNodeWithText("Send requests").performScrollTo().performClick()
 
         val posted = System.nanoTime()
-        compose.onNodeWithText("Post & send requests").performClick()
+        compose.onNodeWithText("Confirm & send requests").performClick()
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodes(hasText("Pending")).fetchSemanticsNodes().isNotEmpty()
         }

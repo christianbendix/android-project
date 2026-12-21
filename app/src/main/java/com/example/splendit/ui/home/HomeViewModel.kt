@@ -32,7 +32,8 @@ data class RecentBill(
     val title: String,
     val amount: String,
     val status: String,
-    val highlight: Boolean
+    val highlight: Boolean,
+    val owe: Boolean = false
 )
 
 data class GroupRow(
@@ -56,14 +57,22 @@ data class HomeUiState(
     val userName: String = "",
     val userInitials: String = "",
     val netLabel: String = "",
+    /** -1 when I owe in all, 1 when I am owed, 0 when settled. The label has no sign. */
+    val netOwed: Int = 0,
     val owedLabel: String = "",
     val oweLabel: String = "",
     val recent: List<RecentBill> = emptyList(),
     val query: String = "",
     val filter: HomeFilter = HomeFilter.ALL,
     val groups: List<GroupRow> = emptyList(),
-    val owingGroupId: String? = null
-)
+    val owingGroupId: String? = null,
+    val isOwed: Boolean = false,
+    /** All my groups, whatever the search and filter show. */
+    val groupCount: Int = 0
+) {
+    /** Search and filters only help once the list no longer fits on the screen. */
+    val manyGroups get() = groupCount > 4
+}
 
 class HomeViewModel(private val repository: GroupRepository, authRepository: AuthRepository) :
     ViewModel() {
@@ -127,7 +136,8 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
                         paid -> "Settled"
                         else -> "You owe ${fmt(Ledger.share(e, me))}"
                     },
-                    highlight = mine || !paid
+                    highlight = mine || !paid,
+                    owe = !mine && !paid
                 )
             }
 
@@ -158,7 +168,7 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
                     balanceLabel = when {
                         abs(b) < 1 -> "Settled"
                         b > 0 -> "+${fmt(b)}"
-                        else -> "−${fmt(b)}"
+                        else -> "You owe ${fmt(b)}"
                     },
                     balanceKind = when {
                         b >= 1 -> BalanceKind.OWED
@@ -172,14 +182,17 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
         return HomeUiState(
             userName = session?.displayName.orEmpty(),
             userInitials = session?.initials.orEmpty(),
-            netLabel = (if (net >= 0) "+" else "−") + fmt(net),
+            netLabel = fmt(net),
+            netOwed = if (abs(net) < 1) 0 else net.compareTo(0.0),
             owedLabel = fmt(owed),
             oweLabel = fmt(owe),
             recent = recent,
             query = q,
             filter = f,
             groups = rows,
-            owingGroupId = groups.firstOrNull { balances.getValue(it.id) <= -1 }?.id
+            owingGroupId = groups.firstOrNull { balances.getValue(it.id) <= -1 }?.id,
+            isOwed = owed >= 1,
+            groupCount = groups.size
         )
     }
 
