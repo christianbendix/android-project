@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -413,7 +414,7 @@ private fun BillCard(bill: ChatItem.Bill, onPay: (String) -> Unit) {
         }
         FadeDivider()
         Row(
-            Modifier.height(30.dp),
+            Modifier.heightIn(min = 30.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -428,6 +429,8 @@ private fun BillCard(bill: ChatItem.Bill, onPay: (String) -> Unit) {
                     it,
                     onClick = { onPay(bill.id) },
                     height = 30.dp,
+                    // The default padding is too tall and wide for this small a button.
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier.width(110.dp)
                 )
             }

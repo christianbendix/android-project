@@ -235,7 +235,8 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
-    height: Dp = 50.dp
+    height: Dp = 50.dp,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding
 ) {
     val colors = ButtonDefaults.buttonColors(
         containerColor = Sw.colors.accent400,
@@ -254,6 +255,7 @@ fun PrimaryButton(
         } else {
             colors
         },
+        contentPadding = contentPadding,
         modifier = modifier
             .fillMaxWidth()
             .height(height)

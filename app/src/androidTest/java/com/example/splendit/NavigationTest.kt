@@ -1,5 +1,6 @@
 package com.example.splendit
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -8,7 +9,11 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +41,19 @@ class NavigationTest {
         scrollTo("Tent is packed. Who is on groceries?")
         compose.onNodeWithText("Tent is packed. Who is on groceries?").assertIsDisplayed()
         compose.onNodeWithText("You owe Mads 210 kr").assertIsDisplayed()
+    }
+
+    @Test
+    fun payButtonShowsItsWholeLabel() {
+        scrollTo("Roskilde 2026")
+        compose.onNodeWithText("Roskilde 2026").performClick()
+        scrollTo("Pay 210 kr")
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText("Pay 210 kr", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        assertFalse("The label is cut off", layout.didOverflowHeight)
+        assertEquals("The label wraps", 1, layout.lineCount)
     }
 
     @Test
