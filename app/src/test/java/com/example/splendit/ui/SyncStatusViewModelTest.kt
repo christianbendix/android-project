@@ -79,7 +79,8 @@ class SyncStatusViewModelTest {
         assertEquals(SyncStatus.SYNCED, items.getValue("t-mine").sync)
         assertNull(items.getValue("t-theirs").sync)
         assertEquals(SyncStatus.PENDING, items.getValue("p-pending").sync)
-        assert(items.getValue("e-pending") is ChatItem.Bill)
+        val bill = items.getValue("e-pending") as ChatItem.Bill
+        assertEquals("0 of 1 paid · 420 kr owed to you", bill.status)
     }
 
     @Test

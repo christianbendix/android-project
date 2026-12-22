@@ -331,7 +331,9 @@ class GroupViewModel(
                                 val outstanding = others.filter {
                                     it !in m.paid
                                 }.sumOf { Ledger.share(m, it) }
-                                "$paidCount of ${others.size} paid · ${fmt(outstanding)} on its way"
+                                val owed = fmt(outstanding)
+                                // Not "on its way": testers took that for the sync status.
+                                "$paidCount of ${others.size} paid · $owed owed to you"
                             }
                         }
 

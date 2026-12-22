@@ -78,6 +78,8 @@ class T1OfflineExpenseTest {
         val pendingMs = (System.nanoTime() - posted) / 1_000_000
         Timings.report("T1", "post -> Pending chip on screen", pendingMs, limitMillis = 1_000)
 
+        compose.onNodeWithText("Your friends can't see this yet").assertIsDisplayed()
+
         assertEquals(SyncStatus.PENDING, rig.statusOf("Groceries"))
         val queued = runBlocking { rig.db.outbox().observe(ReliabilityRig.ME).first() }.single()
         assertEquals(OutboxStatus.PENDING, queued.status)
