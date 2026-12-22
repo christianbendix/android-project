@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -67,6 +69,10 @@ class NavigationTest {
     fun logOutFromProfileReturnsToLogin() {
         compose.onNodeWithText("Profile").performClick()
         scrollTo("Log out")
+        // Edge-to-edge (forced from API 35) draws the list under the bottom bar, and scrolling
+        // to a node stops once it is inside the list, so "Log out" can still sit behind the bar.
+        // Swipe to the end like a user would; the list's bottom padding then lifts it clear.
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performTouchInput { swipeUp() }
         compose.onNodeWithText("Log out").performClick()
         compose.onNodeWithText("Welcome back. Log in to see your groups.").assertIsDisplayed()
     }
