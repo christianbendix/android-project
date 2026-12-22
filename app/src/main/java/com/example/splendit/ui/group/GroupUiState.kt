@@ -124,6 +124,10 @@ data class GameUiState(
     val phase: GamePhase,
     val title: String,
     val subtitle: String,
+    val billTitle: String,
+    val total: String,
+    /** What the others send me in all; only shown for an even split, where I paid. */
+    val getBack: String,
     val participants: List<String>,
     val wheelLabels: List<String>,
     val rotation: Float,

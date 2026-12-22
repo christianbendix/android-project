@@ -12,6 +12,10 @@
     <string name="search_groups">Search groups</string>
     <string name="net_balance">Net balance</string>
     <string name="new_group">New group</string>
+    <string name="you_owe">You owe</string>
+    <string name="you_are_owed">You are owed</string>
+    <string name="see_and_pay">See what to pay</string>
+    <string name="all_settled">You are all settled up</string>
     <string name="settle_up">Settle up</string>
     <string name="recent">Recent</string>
     <string name="recent_subtitle">Latest bills across your groups</string>
@@ -71,7 +75,10 @@
     <string name="deal_cards">Deal cards</string>
     <string name="round_and_round">Round and round…</string>
     <string name="drawing">Drawing…</string>
-    <string name="post_and_send">Post &amp; send requests</string>
+    <string name="post_and_send">Confirm &amp; send requests</string>
+    <string name="nothing_sent_yet">Nothing is sent yet. Is this right?</string>
+    <string name="you_get_back">You get back</string>
+    <string name="go_back_and_change">Go back and change</string>
 
     <!-- Jackpot -->
     <string name="fill_pot_demo">Fill pot (demo)</string>

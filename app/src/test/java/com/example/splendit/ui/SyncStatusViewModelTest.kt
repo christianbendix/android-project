@@ -114,6 +114,8 @@ class SyncStatusViewModelTest {
 
         assertEquals("Offline · showing saved data", vm.uiState.value.offlineBanner)
         assertEquals(SyncStatus.PENDING, vm.uiState.value.groups.single().sync)
+        assertEquals(1, vm.uiState.value.groupCount)
+        assertEquals(false, vm.uiState.value.manyGroups)
         vm.retry("g1")
         assertEquals(listOf("g1"), retried)
     }

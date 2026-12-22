@@ -186,7 +186,7 @@ private fun BalanceBanner(state: GroupUiState, onSettle: () -> Unit) {
                 .clip(CircleShape)
                 .background(
                     when (state.balanceTone) {
-                        BalanceTone.OWE -> Sw.colors.neutral300
+                        BalanceTone.OWE -> Sw.colors.accent
                         BalanceTone.OWED -> Sw.colors.accent
                         BalanceTone.SETTLED -> Sw.colors.neutral700
                     }
@@ -194,16 +194,26 @@ private fun BalanceBanner(state: GroupUiState, onSettle: () -> Unit) {
         )
         Text(
             state.balanceText,
-            fontSize = 13.sp,
-            color = Sw.colors.neutral300,
+            fontSize = if (state.balanceTone == BalanceTone.OWE) 15.sp else 13.sp,
+            fontWeight = if (state.balanceTone == BalanceTone.OWE) {
+                FontWeight.Medium
+            } else {
+                FontWeight.Normal
+            },
+            color = if (state.balanceTone == BalanceTone.OWE) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                Sw.colors.neutral300
+            },
             modifier = Modifier.weight(1f)
         )
         state.settleLabel?.let {
-            AccentOutlineButton(
+            PrimaryButton(
                 it,
                 onSettle,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                modifier = Modifier.height(30.dp)
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.width(132.dp)
             )
         }
     }
@@ -420,22 +430,15 @@ private fun BillCard(bill: ChatItem.Bill, onPay: (String) -> Unit) {
         ) {
             Text(
                 bill.status,
-                fontSize = 12.5.sp,
+                fontSize = if (bill.payLabel != null) 14.sp else 12.5.sp,
+                fontWeight = if (bill.payLabel != null) FontWeight.Medium else FontWeight.Normal,
                 color = Sw.colors.neutral300,
                 modifier = Modifier.weight(1f)
             )
-            bill.payLabel?.let {
-                PrimaryButton(
-                    it,
-                    onClick = { onPay(bill.id) },
-                    height = 30.dp,
-                    // The default padding is too tall and wide for this small a button.
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.width(110.dp)
-                )
-            }
             bill.doneLabel?.let { Tag(it) }
         }
+        // Paying is the only thing to do on an unpaid bill, so the button takes the whole width.
+        bill.payLabel?.let { PrimaryButton(it, onClick = { onPay(bill.id) }, height = 46.dp) }
     }
 }
 

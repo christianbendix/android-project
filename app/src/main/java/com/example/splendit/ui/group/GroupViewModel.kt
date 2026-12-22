@@ -346,7 +346,7 @@ class GroupViewModel(
 
                         else -> {
                             payLabel = "Pay ${fmt(share)}"
-                            "Send your share to ${payer.shortName}"
+                            "You have not paid ${payer.shortName} yet"
                         }
                     }
                     ChatItem.Bill(
@@ -462,8 +462,11 @@ class GroupViewModel(
         return GameUiState(
             type = gm.type,
             phase = gm.phase,
-            title = if (gm.type == PayMethod.EVEN) "Split evenly" else gm.type.label,
+            title = if (gm.type == PayMethod.EVEN) "Confirm expense" else gm.type.label,
             subtitle = "${gm.draft.title} · ${fmt(total)}",
+            billTitle = gm.draft.title,
+            total = fmt(total),
+            getBack = fmt(total * (1 - (gm.fractions[me] ?: 0.0))),
             participants = gm.participants,
             wheelLabels = gm.participants.map(::name),
             rotation = gm.rotation,

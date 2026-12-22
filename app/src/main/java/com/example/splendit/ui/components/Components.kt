@@ -322,9 +322,22 @@ fun CheckCircle(checked: Boolean, modifier: Modifier = Modifier, size: Dp = 24.d
 }
 
 @Composable
-fun Tag(text: String, modifier: Modifier = Modifier, accent: Boolean = true) {
-    val bg = if (accent) Sw.colors.accent800 else Sw.colors.neutral800
-    val fg = if (accent) Sw.colors.accent100 else Sw.colors.neutral100
+fun Tag(
+    text: String,
+    modifier: Modifier = Modifier,
+    accent: Boolean = true,
+    strong: Boolean = false
+) {
+    val bg = when {
+        strong -> Sw.colors.accent400
+        accent -> Sw.colors.accent800
+        else -> Sw.colors.neutral800
+    }
+    val fg = when {
+        strong -> Sw.colors.surface
+        accent -> Sw.colors.accent100
+        else -> Sw.colors.neutral100
+    }
     Text(
         text = text,
         fontSize = 11.sp,
