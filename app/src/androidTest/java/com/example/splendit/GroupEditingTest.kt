@@ -80,7 +80,11 @@ class GroupEditingTest {
         compose.onNodeWithText("Ida owes you 80 kr").assertIsDisplayed()
         compose.onAllNodes(hasText("Remind") and hasClickAction()).onFirst().performClick()
 
-        waitFor("Reminded")
+        // FR-05-B: the next one is allowed in 24 hours, so tomorrow at this time.
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasText("Remind tomorrow", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

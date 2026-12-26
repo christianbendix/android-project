@@ -66,6 +66,21 @@ onRecordCreateRequest((e) => {
   if (to === reminder.getString("from") || !group.getStringSlice("members").includes(to)) {
     throw new BadRequestError("You can only remind another member of the group.")
   }
+  // FR-05-B: one reminder per debtor per group every 24 hours, from the same member.
+  const rules = require(`${__hooks}/rules.js`)
+  const last = e.app.findRecordsByFilter(
+    "reminders",
+    "group = {:group} && from = {:from} && to = {:to}",
+    "-created",
+    1,
+    0,
+    { group: group.id, from: reminder.getString("from"), to: to },
+  )
+  const lastMs = last.length > 0
+    ? new Date(last[0].getString("created").replace(" ", "T")).getTime()
+    : null
+  const problem = rules.reminderProblem(lastMs, Date.now())
+  if (problem) throw new BadRequestError(problem)
 
   e.next()
 }, "reminders")
