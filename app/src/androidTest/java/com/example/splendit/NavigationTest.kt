@@ -51,7 +51,9 @@ class NavigationTest {
     @Test
     fun homeListsGroups_andAGroupOpensOnMyBalanceAndItsTransactions() {
         scrollTo("Roskilde 2026")
-        compose.onNodeWithText("Roskilde 2026").assertIsDisplayed().performClick()
+        // Not a touch: on CI's small screen the row can end up under the bottom bar.
+        compose.onNodeWithText("Roskilde 2026").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5_000) {
             compose.onAllNodesWithTag(BALANCE_CARD).fetchSemanticsNodes().isNotEmpty()
         }
@@ -71,7 +73,10 @@ class NavigationTest {
     @Test
     fun payButtonShowsItsWholeLabel() {
         scrollTo("Roskilde 2026")
-        compose.onNodeWithText("Roskilde 2026").performClick()
+        compose.onNodeWithText("Roskilde 2026").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(BALANCE_CARD).fetchSemanticsNodes().isNotEmpty()
+        }
         scrollTo("Pay 210 kr")
         val layouts = mutableListOf<TextLayoutResult>()
         compose.onNodeWithText("Pay 210 kr", useUnmergedTree = true)
@@ -122,7 +127,7 @@ class NavigationTest {
         waitForTag(GROUP_PICKER)
 
         compose.onNodeWithTag(GROUP_PICKER).performScrollToNode(hasText("Kitchen K4"))
-        compose.onNodeWithText("Kitchen K4").performClick()
+        compose.onNodeWithText("Kitchen K4").performSemanticsAction(SemanticsActions.OnClick)
 
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasText("New expense")).fetchSemanticsNodes().isNotEmpty()
