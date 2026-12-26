@@ -283,7 +283,8 @@ private fun NotificationSettingsCard(
         Triple(NotificationKind.NEW_EXPENSE, R.string.notify_new_expense, n.newExpense),
         Triple(NotificationKind.EXPENSE_CHANGED, R.string.notify_expense_changed, n.expenseChanged),
         Triple(NotificationKind.REMINDERS, R.string.notify_reminders, n.reminders),
-        Triple(NotificationKind.WHEEL, R.string.notify_wheel, n.wheel)
+        Triple(NotificationKind.WHEEL, R.string.notify_wheel, n.wheel),
+        Triple(NotificationKind.GROUP_CHANGES, R.string.notify_group_changes, n.groupChanges)
     )
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.notifications), style = MaterialTheme.typography.titleMedium)

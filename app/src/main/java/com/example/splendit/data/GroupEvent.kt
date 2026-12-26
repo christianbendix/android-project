@@ -29,6 +29,13 @@ sealed interface GroupEvent {
         val by: String
     ) : GroupEvent
 
+    /** FR-05-A: the admin changed a group I'm in: "Sofie renamed the group to “Lisbon”". */
+    data class GroupChanged(
+        override val groupId: String,
+        override val groupName: String,
+        val text: String
+    ) : GroupEvent
+
     /** The admin deleted a group I was in; it is gone from the app. */
     data class GroupDeleted(
         override val groupId: String,

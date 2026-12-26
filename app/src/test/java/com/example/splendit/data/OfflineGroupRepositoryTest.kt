@@ -972,7 +972,7 @@ class OfflineGroupRepositoryTest {
     }
 
     @Test
-    fun anotherAdminsEdit_isAppliedLive_butIsNoNotification() = runTest {
+    fun anotherAdminsEdit_isAppliedLive_andNotified() = runTest {
         remote.storeQuietly(trip)
         val repo = signedIn()
 
@@ -983,7 +983,11 @@ class OfflineGroupRepositoryTest {
 
         assertEquals("Lisbon", repo.g1().name)
         assertEquals("Sofie renamed the group to “Lisbon”", repo.notes().single().text)
-        assertTrue(events.isEmpty())
+        // FR-05-A, under the group's name from before the change.
+        assertEquals(
+            GroupEvent.GroupChanged("g1", "Roskilde 2026", "Sofie renamed the group to “Lisbon”"),
+            events.single()
+        )
     }
 
     @Test

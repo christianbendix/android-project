@@ -115,6 +115,8 @@ class GroupNotifier(private val context: Context) {
                 }
             )
 
+            is GroupEvent.GroupChanged -> Triple(Channel.GROUPS, event.groupName, event.text)
+
             is GroupEvent.GroupDeleted -> Triple(
                 Channel.GROUPS,
                 event.groupName,

@@ -43,6 +43,7 @@
     <string name="notify_expense_changed">An expense I\'m on is changed or deleted</string>
     <string name="notify_reminders">Reminders to pay</string>
     <string name="notify_wheel">Who the wheel picked</string>
+    <string name="notify_group_changes">Changes to my groups</string>
     <string name="notify_always">You are always told when you are added to or removed from a group.</string>
     <string name="edit_group">Edit group</string>
     <string name="group_info">Group info</string>

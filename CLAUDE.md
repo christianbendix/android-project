@@ -181,11 +181,12 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   `MainActivity` → `SplitwheelApp(openGroupId)`. `GroupEvent` holds only what
   FR-05 notifies: a new expense that includes me, an expense I'm on changed or
   deleted, a reminder, the wheel (a spin asking me, its result, or its
-  fallback to a split; not for the one who said no; a jackpot draw), and me added to or removed from a
-  group. Payments and other group edits are not events; they show in the group
-  and on Activity. Profile has exactly the four FR-01-C switches (new expense,
-  expense changed, reminder, wheel; `NotificationSettings`, stored on the
-  phone), and `AppContainer` drops the events switched off. Added/removed have no
+  fallback to a split; not for the one who said no; a jackpot draw), me added to or removed from a
+  group, and (FR-05-A) any other change the admin makes to a group I'm in
+  (`GroupChanged`, in the words of its chat note). Payments are not events;
+  they show in the group and on Activity. Profile has exactly the five FR-01-C
+  switches (new expense, expense changed, reminder, wheel, group changes;
+  `NotificationSettings`, stored on the phone), and `AppContainer` drops the events switched off. Added/removed have no
   switch. A new event type needs a switch or a reason it has none. Sync notices use their own "Sync" channel (`AndroidSyncNotifier`) and can't
   be switched off: they are request status feedback.
 - **Reliability tests** — JVM: `OfflineGroupRepositoryTest`,

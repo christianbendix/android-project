@@ -433,8 +433,8 @@ class OfflineGroupRepository(
                 record.kind == GroupChangeRecord.KIND_DELETE ->
                     GroupEvent.GroupDeleted(groupId, groupName, person(author).shortName)
 
-                // Other edits are not news (FR-05): they show in the group and on Activity.
-                else -> null
+                // FR-05-A: any other change to the group, in the words of its note.
+                else -> GroupEvent.GroupChanged(groupId, groupName, changeText(record, me))
             }
 
             is ReminderRecord -> if (record.to == me) {

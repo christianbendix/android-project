@@ -169,10 +169,12 @@ class AccountViewModelsTest {
 
         vm.setNotification(NotificationKind.REMINDERS, false)
         vm.setNotification(NotificationKind.WHEEL, false)
+        vm.setNotification(NotificationKind.GROUP_CHANGES, false)
 
         with(vm.uiState.value.notifications) {
             assertFalse(reminders)
             assertFalse(wheel)
+            assertFalse(groupChanges)
             assertTrue(newExpense)
             assertTrue(expenseChanged)
         }
