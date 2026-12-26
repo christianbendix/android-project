@@ -97,35 +97,18 @@ class LedgerTest {
     }
 
     @Test
-    fun payMarksShareAndFeedsJackpot() {
-        val g = seed("g1")
-        val result = Ledger.pay(g, messageId = "4", personId = ME)!!
-        val bill = result.group.messages.filterIsInstance<Message.Expense>().single()
+    fun payMarksMyShareAsPaid() {
+        val (paid, share) = Ledger.pay(seed("g1"), messageId = "4", personId = ME)!!
+        val bill = paid.messages.filterIsInstance<Message.Expense>().single()
         assertTrue(ME in bill.paid)
-        assertEquals(210.0, result.share, 1e-9)
-        assertEquals(21.0, result.cashback, 1e-9)
-        assertEquals(482.0 + 21.0, result.group.jackpot!!.pool, 1e-9)
-        // Second to pay (Sofie was first): +0.15 rating.
-        assertEquals(3.65, result.group.jackpot!!.ratingOf(ME), 1e-9)
-        assertEquals(0.0, Ledger.balance(result.group, ME), 1e-9)
+        assertEquals(210.0, share, 1e-9)
+        assertEquals(0.0, Ledger.balance(paid, ME), 1e-9)
     }
 
     @Test
     fun payingTwiceDoesNothing() {
-        val once = Ledger.pay(seed("g1"), "4", ME)!!.group
+        val once = Ledger.pay(seed("g1"), "4", ME)!!.first
         assertNull(Ledger.pay(once, "4", ME))
-    }
-
-    @Test
-    fun ratingIsClampedToFive() {
-        // Sofie already has 5.0; in a fresh bill she would pay first (+0.4) but stays at 5.
-        val g = seed("g1")
-        val fresh = g.copy(
-            messages = g.messages + expense().copy(id = "99", payer = "mads", paid = emptySet())
-        )
-        val result = Ledger.pay(fresh, "99", "sofie")!!
-        assertTrue(result.first)
-        assertEquals(5.0, result.group.jackpot!!.ratingOf("sofie"), 1e-9)
     }
 
     @Test

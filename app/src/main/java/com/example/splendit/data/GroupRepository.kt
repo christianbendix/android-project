@@ -2,7 +2,6 @@ package com.example.splendit.data
 
 import com.example.splendit.data.model.AppSettings
 import com.example.splendit.data.model.Group
-import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
@@ -60,8 +59,7 @@ interface GroupRepository {
         name: String,
         description: String,
         photoUri: String?,
-        memberIds: List<String>,
-        jackpotGoal: Double?
+        memberIds: List<String>
     ): String
 
     /**
@@ -90,9 +88,6 @@ interface GroupRepository {
 
     /** Marks [personId]'s share of expense [expenseId] as paid. */
     fun pay(groupId: String, expenseId: String, personId: String)
-    fun topUpJackpot(groupId: String, amount: Double)
-    fun fillJackpot(groupId: String)
-    fun payOutJackpot(groupId: String, winner: String, prize: Double)
 }
 
 /** [lastSyncedAt] is null until the first full load from the server. */
@@ -167,15 +162,10 @@ class InMemoryGroupRepository(
         name: String,
         description: String,
         photoUri: String?,
-        memberIds: List<String>,
-        jackpotGoal: Double?
+        memberIds: List<String>
     ): String {
         val id = "g${nextId()}"
         val members = listOf(me) + memberIds.filter { it != me }
-        val created = buildString {
-            append("You created the group")
-            if (jackpotGoal != null) append(" · Jackpot pool on, ${format(jackpotGoal)} pot")
-        }
         val group = Group(
             id = id,
             name = name.trim(),
@@ -186,10 +176,7 @@ class InMemoryGroupRepository(
             createdBy = me,
             updated = clock(),
             whenLabel = "Now",
-            jackpot = jackpotGoal?.let { goal ->
-                Jackpot(goal = goal, pool = 0.0, ratings = members.associateWith { 3.0 })
-            },
-            messages = listOf(Message.System(nextId(), created))
+            messages = listOf(Message.System(nextId(), "You created the group"))
         )
         _groups.update { listOf(group) + it }
         return id
@@ -276,40 +263,10 @@ class InMemoryGroupRepository(
     override fun pay(groupId: String, expenseId: String, personId: String) = update(groupId) { g ->
         val expense = g.messages.filterIsInstance<Message.Expense>()
             .firstOrNull { it.id == expenseId }
-        val result = Ledger.pay(g, expenseId, personId)
-        if (expense == null || result == null) return@update g
+        val (paid, share) = Ledger.pay(g, expenseId, personId) ?: return@update g
+        if (expense == null) return@update g
         val who = if (personId == me) "You" else person(personId).shortName
         val to = if (expense.payer == me) "you" else person(expense.payer).shortName
-        val note = if (g.jackpot != null) {
-            " · ${format(result.cashback)} to the jackpot" +
-                if (result.first) " · first to pay ★" else ""
-        } else {
-            ""
-        }
-        result.group.plus(Message.System(nextId(), "$who sent ${format(result.share)} to $to$note"))
+        paid.plus(Message.System(nextId(), "$who sent ${format(share)} to $to"))
     }
-
-    override fun topUpJackpot(groupId: String, amount: Double) = update(groupId) { g ->
-        val jackpot = g.jackpot ?: return@update g
-        g.copy(jackpot = jackpot.copy(pool = jackpot.pool + amount)).plus(
-            Message.System(nextId(), "You added ${format(amount)} to the jackpot")
-        )
-    }
-
-    override fun fillJackpot(groupId: String) = update(groupId) { g ->
-        val jackpot = g.jackpot ?: return@update g
-        g.copy(jackpot = jackpot.copy(pool = jackpot.goal))
-    }
-
-    override fun payOutJackpot(groupId: String, winner: String, prize: Double) =
-        update(groupId) { g ->
-            val jackpot = g.jackpot ?: return@update g
-            val name = if (winner == me) "You" else person(winner).shortName
-            g.copy(jackpot = jackpot.copy(pool = 0.0)).plus(
-                Message.System(
-                    nextId(),
-                    "★ $name won the ${format(prize)} jackpot. A new pot starts now."
-                )
-            )
-        }
 }

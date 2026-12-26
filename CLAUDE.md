@@ -62,8 +62,8 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   `fallbackToDestructiveMigration`, it would drop unsent writes.
 - **ViewModel** — one per screen under `ui/<screen>/`. Private
   `MutableStateFlow`, public read-only `StateFlow<…UiState>`, state changed only
-  through public functions. Timed game logic (wheel spin, card reveal, jackpot
-  countdown) runs in `viewModelScope` so it is testable with virtual time.
+  through public functions. Timed game logic (the wheel spin) runs in
+  `viewModelScope` so it is testable with virtual time.
 - **View** — `@Composable` screens collect state with
   `collectAsStateWithLifecycle()` and forward events; no business logic.
   Previews use stateless `…Content` composables with sample data, not VMs.

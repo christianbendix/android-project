@@ -1,6 +1,5 @@
 package com.example.splendit.ui.group
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,7 +25,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
@@ -88,33 +86,13 @@ fun GameOverlay(game: GameUiState, viewModel: GroupViewModel) {
                     hubText = if (game.phase == GamePhase.DONE) game.winnerInitials else "★"
                 )
 
-                PayMethod.CARD -> CardTable(game.cards)
                 PayMethod.EVEN -> Unit
             }
             when (game.phase) {
-                GamePhase.READY -> PlayButton(
-                    stringResource(
-                        if (game.type ==
-                            PayMethod.WHEEL
-                        ) {
-                            R.string.spin
-                        } else {
-                            R.string.deal_cards
-                        }
-                    ),
-                    viewModel::play
-                )
+                GamePhase.READY -> PlayButton(stringResource(R.string.spin), viewModel::play)
 
                 GamePhase.BUSY -> Text(
-                    stringResource(
-                        if (game.type ==
-                            PayMethod.WHEEL
-                        ) {
-                            R.string.round_and_round
-                        } else {
-                            R.string.drawing
-                        }
-                    ),
+                    stringResource(R.string.round_and_round),
                     fontSize = 14.sp,
                     letterSpacing = 0.8.sp,
                     color = Sw.colors.accent300,
@@ -140,72 +118,6 @@ private fun PlayButton(text: String, onClick: () -> Unit) {
             .shadow(12.dp, CircleShape, ambientColor = Sw.colors.accent400)
     ) {
         Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp)
-    }
-}
-
-@Composable
-private fun CardTable(cards: List<CardUi>) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        cards.chunked(3).forEach { rowCards ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                rowCards.forEach { PlayingCardView(it) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayingCardView(card: CardUi) {
-    val shown = card.card != null
-    val surface = MaterialTheme.colorScheme.surface
-    val bg by animateColorAsState(
-        when {
-            card.loser -> Sw.colors.accent400
-            shown -> surface
-            else -> Sw.colors.accent700
-        },
-        label = "card"
-    )
-    val fg = when {
-        card.loser -> surface
-        shown -> MaterialTheme.colorScheme.onSurface
-        else -> Sw.colors.accent300
-    }
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Column(
-            Modifier
-                .size(92.dp, 128.dp)
-                .shadow(if (card.loser) 12.dp else 1.dp, RoundedCornerShape(12.dp))
-                .clip(RoundedCornerShape(12.dp))
-                .background(bg)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            val corner = card.card?.let { "${it.rank}${it.suit}" }.orEmpty()
-            Text(corner, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = fg)
-            Text(
-                card.card?.rank ?: "?",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Medium,
-                color = fg,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-            Text(
-                corner,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = fg,
-                modifier = Modifier.align(Alignment.End).rotate(180f)
-            )
-        }
-        Text(
-            card.name,
-            fontSize = 12.sp,
-            color = if (card.loser) Sw.colors.accent300 else Sw.colors.neutral400
-        )
     }
 }
 
@@ -315,7 +227,7 @@ private fun ConfirmRow(initials: String, line: String, amount: String, strong: B
     }
 }
 
-/** After the wheel or cards: who pays, and the last step before the bill is sent. */
+/** After the wheel: who pays, and the last step before the bill is sent. */
 @Composable
 private fun ResultCard(game: GameUiState, onPost: () -> Unit) {
     Column(

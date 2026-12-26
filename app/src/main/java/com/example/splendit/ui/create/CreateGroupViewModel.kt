@@ -32,9 +32,6 @@ data class CreateGroupUiState(
     @StringRes val lookupError: Int? = null,
     val tab: InviteTab = InviteTab.FRIENDS,
     val addExpenseFirst: Boolean = false,
-    // The jackpot isn't shared through the server yet, so it starts off.
-    val jackpot: Boolean = false,
-    val goal: Double = 500.0,
     /** Everyone who can be picked: people I share a group with, then anyone found by lookup. */
     val people: Map<String, Person> = emptyMap(),
     val known: List<String> = emptyList(),
@@ -60,7 +57,6 @@ class CreateGroupViewModel(private val repository: GroupRepository) : ViewModel(
     private val _uiState = MutableStateFlow(initialState())
     val uiState: StateFlow<CreateGroupUiState> = _uiState.asStateFlow()
 
-    val goalOptions = listOf(250.0, 500.0, 1000.0)
     fun format(amount: Double) = repository.format(amount)
 
     private fun initialState(): CreateGroupUiState {
@@ -81,8 +77,6 @@ class CreateGroupViewModel(private val repository: GroupRepository) : ViewModel(
         _uiState.update { it.copy(lookup = value, lookupError = null) }
 
     fun onTabChange(tab: InviteTab) = _uiState.update { it.copy(tab = tab) }
-    fun toggleJackpot() = _uiState.update { it.copy(jackpot = !it.jackpot) }
-    fun onGoalChange(goal: Double) = _uiState.update { it.copy(goal = goal) }
     fun toggleAddExpenseFirst() = _uiState.update { it.copy(addExpenseFirst = !it.addExpenseFirst) }
 
     fun toggleFriend(id: String) = _uiState.update {
@@ -145,8 +139,7 @@ class CreateGroupViewModel(private val repository: GroupRepository) : ViewModel(
             name = s.name,
             description = s.description,
             photoUri = s.photoUri,
-            memberIds = s.selected,
-            jackpotGoal = if (s.jackpot) s.goal else null
+            memberIds = s.selected
         )
         _uiState.value = initialState()
         return id

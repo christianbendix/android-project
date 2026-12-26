@@ -1,7 +1,6 @@
 package com.example.splendit.data
 
 import com.example.splendit.data.model.Group
-import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
@@ -38,13 +37,8 @@ object SeedData {
             updated = 4,
             whenLabel = "14:02",
             unread = 2,
-            jackpot = Jackpot(
-                goal = 500.0,
-                pool = 482.0,
-                ratings = mapOf(ME to 3.5, "mads" to 4.5, "sofie" to 5.0, "emil" to 2.5)
-            ),
             messages = listOf(
-                Message.System("1", "Mads created the group · Jackpot pool on"),
+                Message.System("1", "Mads created the group"),
                 Message.Text("2", "sofie", "Tent is packed. Who is on groceries?"),
                 Message.Text("3", "mads", "I will grab them — the wheel decides who pays."),
                 Message.Expense(
@@ -60,7 +54,7 @@ object SeedData {
                 ),
                 Message.System(
                     "5",
-                    "Sofie sent 210 kr to Mads · 21 kr to the jackpot · first to pay ★"
+                    "Sofie sent 210 kr to Mads"
                 ),
                 Message.Text("6", "emil", "Rigged wheel. Paying later.")
             )
@@ -81,7 +75,7 @@ object SeedData {
                     title = "Cleaning supplies",
                     total = 320.0,
                     payer = ME,
-                    method = PayMethod.CARD,
+                    method = PayMethod.EVEN,
                     participants = listOf(ME, "oliver", "ida", "lucas"),
                     paid = setOf("oliver"),
                     timestamp = 90
@@ -98,13 +92,8 @@ object SeedData {
             updated = 2,
             whenLabel = "Mon",
             unread = 1,
-            jackpot = Jackpot(
-                goal = 1000.0,
-                pool = 340.0,
-                ratings = mapOf(ME to 4.0, "sofie" to 4.5, "clara" to 3.5, "emil" to 3.0)
-            ),
             messages = listOf(
-                Message.System("1", "You created the group · Jackpot pool on"),
+                Message.System("1", "You created the group"),
                 Message.Expense(
                     id = "2",
                     from = ME,

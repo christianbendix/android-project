@@ -118,9 +118,6 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
         SplitSection(sheet, viewModel)
         Methods(d.method, viewModel::onMethodChange)
         if (sheet.payerChips.isNotEmpty()) Payer(sheet, viewModel)
-        sheet.cashbackHint?.let {
-            Text("★ $it", fontSize = 12.sp, color = Sw.colors.accent300)
-        }
         PrimaryButton(sheet.continueLabel, viewModel::startGame, enabled = sheet.canContinue)
     }
 }
@@ -385,7 +382,6 @@ private fun Methods(selected: PayMethod, onSelect: (PayMethod) -> Unit) {
                 ) {
                     val icon = when (method) {
                         PayMethod.WHEEL -> R.drawable.ic_wheel
-                        PayMethod.CARD -> R.drawable.ic_card
                         PayMethod.EVEN -> R.drawable.ic_even
                     }
                     SwIcon(icon, size = 19.dp, tint = Sw.colors.accent300)
