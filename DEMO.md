@@ -53,7 +53,7 @@ recreated) with all their expenses, payments and messages.
 | # | Where | Do | You should see |
 | --- | --- | --- | --- |
 | 1 | Emulator 1 | **Create account**: name, email, phone (🇩🇰 +45 is the default; 8 digits), password. | Signed straight in; empty home screen. |
-| 2 | Emulator 1 | **+** → name *"Friday dinner"*, a description. *Phone or email* tab: add `20000002` and `20000003`. **Create group**. | Sofie and Mads appear as found and selected; the group opens on *Your balance* (0 kr) and "No expenses yet". |
+| 2 | Emulator 1 | **+** next to *Your groups* → name *"Friday dinner"*, a description. *Phone or email* tab: add `20000002` and `20000003`. **Create group**. | Sofie and Mads appear as found and selected; the group opens on *Your balance* (0 kr) and "No expenses yet". |
 | 3 | Emulators 2, 3 | — | Notification "*‹you› added you to the group*". Tap it: the app opens in *Friday dinner*. |
 | 4 | Emulator 1 | **Expense** → *Dinner*, 450, *When was it?* stays **Today** (tap it to pick yesterday if you like; later days can't be picked), everyone in, **Already paid — split it** (you are picked as the payer) → **Send requests** → **Confirm & send requests**. | The bill appears for everyone at once. |
 | 4b | Emulator 1 | **Edit** on the bill → amount 480 → **Save changes**. | The bill shows 480 kr. Emulators 2 and 3 are notified "*‹you› changed Dinner*", and their share is 160 kr. |

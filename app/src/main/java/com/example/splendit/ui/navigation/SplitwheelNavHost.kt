@@ -6,10 +6,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +15,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -27,11 +26,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -43,6 +41,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.splendit.R
+import com.example.splendit.ui.activity.ActivityScreen
+import com.example.splendit.ui.addexpense.AddExpenseScreen
 import com.example.splendit.ui.components.FadeDivider
 import com.example.splendit.ui.components.SwIcon
 import com.example.splendit.ui.create.CreateGroupScreen
@@ -55,7 +55,12 @@ import com.example.splendit.ui.theme.Sw
 /** Routes are defined once, here, instead of raw strings scattered over the screens. */
 object Routes {
     const val HOME = "home"
+    const val ACTIVITY = "activity"
+    const val ADD_EXPENSE = "addexpense"
     const val PROFILE = "profile"
+
+    /** FR-06: the bottom bar's tabs, in its order: Groups, Activity, Add expense, Profile. */
+    val TABS = listOf(HOME, ACTIVITY, ADD_EXPENSE, PROFILE)
     const val CREATE = "create"
     const val ARG_GROUP_ID = "groupId"
     const val ARG_OPEN_EXPENSE = "openExpense"
@@ -85,18 +90,13 @@ fun SplitwheelApp(
     }
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
-    val showBottomBar = route == Routes.HOME || route == Routes.PROFILE
+    val showBottomBar = route in Routes.TABS
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (showBottomBar) {
-                BottomBar(
-                    current = route,
-                    onHome = { navController.navigateTab(Routes.HOME) },
-                    onCreate = { navController.navigate(Routes.CREATE) },
-                    onProfile = { navController.navigateTab(Routes.PROFILE) }
-                )
+                BottomBar(current = route, onTab = { navController.navigateTab(it) })
             }
         }
     ) { innerPadding ->
@@ -104,6 +104,19 @@ fun SplitwheelApp(
             composable(Routes.HOME) {
                 HomeScreen(
                     onOpenGroup = { navController.navigate(Routes.group(it)) },
+                    onCreateGroup = { navController.navigate(Routes.CREATE) },
+                    contentPadding = innerPadding
+                )
+            }
+            composable(Routes.ACTIVITY) {
+                ActivityScreen(
+                    onOpenGroup = { navController.navigate(Routes.group(it)) },
+                    contentPadding = innerPadding
+                )
+            }
+            composable(Routes.ADD_EXPENSE) {
+                AddExpenseScreen(
+                    onPick = { navController.navigate(Routes.group(it, openExpense = true)) },
                     onCreateGroup = { navController.navigate(Routes.CREATE) },
                     contentPadding = innerPadding
                 )
@@ -168,13 +181,17 @@ private fun NavHostController.navigateTab(route: String) = navigate(route) {
     restoreState = true
 }
 
+/** For UI tests: a tab of the bottom bar, by its route. */
+fun tabTag(route: String) = "tab_$route"
+
 @Composable
-private fun BottomBar(
-    current: String?,
-    onHome: () -> Unit,
-    onCreate: () -> Unit,
-    onProfile: () -> Unit
-) {
+private fun BottomBar(current: String?, onTab: (String) -> Unit) {
+    val tabs = listOf(
+        Triple(Routes.HOME, R.drawable.ic_home, R.string.tab_groups),
+        Triple(Routes.ACTIVITY, R.drawable.ic_bell, R.string.activity),
+        Triple(Routes.ADD_EXPENSE, R.drawable.ic_plus, R.string.add_expense),
+        Triple(Routes.PROFILE, R.drawable.ic_profile, R.string.profile)
+    )
     Column(
         Modifier
             .fillMaxWidth()
@@ -185,61 +202,43 @@ private fun BottomBar(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = 44.dp, end = 44.dp, top = 6.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .selectableGroup()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TabItem(
-                R.drawable.ic_home,
-                stringResource(R.string.home),
-                current == Routes.HOME,
-                onHome
-            )
-            Box(
-                Modifier
-                    .size(60.dp)
-                    .shadow(6.dp, CircleShape, ambientColor = Sw.colors.accent400)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Sw.colors.accent600, Sw.colors.accent400, Sw.colors.accent300)
-                        )
-                    )
-                    .clickable(onClick = onCreate),
-                contentAlignment = Alignment.Center
-            ) {
-                SwIcon(
-                    R.drawable.ic_plus,
-                    size = 26.dp,
-                    tint = MaterialTheme.colorScheme.surface,
-                    contentDescription = stringResource(R.string.create_group)
-                )
+            tabs.forEach { (route, icon, label) ->
+                TabItem(icon, stringResource(label), current == route, route) { onTab(route) }
             }
-            TabItem(
-                R.drawable.ic_profile,
-                stringResource(R.string.profile),
-                current == Routes.PROFILE,
-                onProfile
-            )
         }
     }
 }
 
 @Composable
-private fun TabItem(icon: Int, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun TabItem(
+    icon: Int,
+    label: String,
+    selected: Boolean,
+    route: String,
+    onClick: () -> Unit
+) {
+    // The active tab is marked by colour, and for TalkBack and tests as selected.
     val color = if (selected) Sw.colors.accent400 else Sw.colors.neutral500
     Column(
         Modifier
-            .width(56.dp)
-            .clickable(
+            .width(76.dp)
+            .selectable(
+                selected = selected,
+                role = Role.Tab,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
-            ),
+            )
+            .testTag(tabTag(route)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         SwIcon(icon, size = 24.dp, tint = color)
-        Text(label, fontSize = 10.5.sp, color = color)
+        Text(label, fontSize = 10.5.sp, color = color, maxLines = 1)
     }
 }

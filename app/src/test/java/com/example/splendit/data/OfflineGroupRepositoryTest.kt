@@ -19,16 +19,21 @@ import com.example.splendit.data.sync.OutboxSyncer
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.ReminderLimit
+import com.example.splendit.ui.activity.ActivityViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -461,6 +466,32 @@ class OfflineGroupRepositoryTest {
     }
 
     // Offline availability and the persistent outbox
+
+    @Test
+    fun activity_afterARestartWithNoNetwork_isReadFromTheCache() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        remote.storeQuietly(PaymentRecord("p1", "g1", "e1", "u3", "u2", 15_000, created = 3_000))
+        val firstRun = Job()
+        signedIn(process = CoroutineScope(coroutineContext + firstRun))
+
+        // The app is killed and started again with no network.
+        remote.offline = true
+        firstRun.cancel()
+        val after = signedIn()
+
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            val activity = ActivityViewModel(after, clock = { clock() }).uiState.value
+            assertEquals(
+                listOf("Mads paid Sofie 150 kr", "Sofie added Groceries · 450 kr"),
+                activity.items.map { it.text }
+            )
+            assertTrue(activity.items.all { it.groupName == "Roskilde 2026" })
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 
     @Test
     fun restartWhileOffline_showsCachedDataAndTheQueuedWrite_thenSendsItOnce() = runTest {
