@@ -35,7 +35,35 @@ sealed interface TransactionItem {
         override val sync: SyncStatus? = null,
         /** FR-05: my split bill nobody has paid yet; it opens in the form to edit or delete. */
         val canEdit: Boolean = false,
-        val payerPhoto: String? = null
+        val payerPhoto: String? = null,
+        /** FR-07: the server drew who pays; the wheel can be watched again. */
+        val canWatch: Boolean = false,
+        /** FR-07: why a spin became this split: "Sofie said no to the spin". */
+        val spinNote: String? = null
+    ) : TransactionItem
+
+    /**
+     * FR-07: a spin waiting for everyone to agree. It counts in no balance until it is decided.
+     * [sync] is the request's status (mine) or my answer's.
+     */
+    data class SpinRequest(
+        override val id: String,
+        val title: String,
+        val total: String,
+        val dateLabel: String,
+        /** "You asked to spin for it", "Mads wants to spin for it". */
+        val line: String,
+        /** "Waiting for Sofie and Emil", "Splits as usual if nobody answers by Tue 14:05". */
+        val waiting: String,
+        /** Segments, as the wheel will show them: "Sofie 25%". */
+        val segments: String,
+        /** I'm on it, didn't ask, and haven't answered. */
+        val canAnswer: Boolean,
+        /** "You said yes", "You said no", or null. */
+        val myAnswer: String?,
+        override val sync: SyncStatus? = null,
+        /** What Retry sends again: the request, or my answer. */
+        val retryId: String = id
     ) : TransactionItem
 
     /** Someone paid their share: "Sofie paid Mads". */
@@ -124,7 +152,11 @@ data class GameUiState(
     val winnerInitials: String,
     val winnerLine: String,
     val winnerSubtitle: String,
-    val owes: List<OweLine>
+    val owes: List<OweLine>,
+    /** The wheel's segments: each participant's share (FR-07). */
+    val wheelWeights: List<Double> = participants.map { 1.0 },
+    /** FR-07: watching a spin the server drew; there is nothing to post. */
+    val replay: Boolean = false
 )
 
 /** One member's net position in the group. */

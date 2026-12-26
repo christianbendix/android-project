@@ -6,10 +6,15 @@ import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.Profile
+import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.ReminderLimit
+import com.example.splendit.domain.Wheel
 import com.example.splendit.domain.formatMoney
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.random.Random
+import kotlin.random.asKotlinRandom
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -107,6 +112,24 @@ interface GroupRepository {
 
     /** Marks [personId]'s share of expense [expenseId] as paid. */
     fun pay(groupId: String, expenseId: String, personId: String)
+
+    /**
+     * FR-07: asks everyone on the bill to let the wheel pick who pays it. Nobody draws here: once
+     * all have agreed the server draws once, the same for everyone. A decline, or not everyone
+     * agreeing within 24 hours, makes it a normal split paid by me. Until then it counts in no
+     * balance.
+     */
+    fun requestSpin(
+        groupId: String,
+        title: String,
+        total: Double,
+        participants: List<String>,
+        shares: Map<String, Double>?,
+        date: Long
+    )
+
+    /** FR-07: my yes or no to spin [spinId]. Only the others on it answer; once each. */
+    fun answerSpin(groupId: String, spinId: String, accept: Boolean)
 }
 
 /** [lastSyncedAt] is null until the first full load from the server. */
@@ -129,7 +152,9 @@ class InMemoryGroupRepository(
     override val me: String = SeedData.ME,
     private val clock: () -> Long = System::currentTimeMillis,
     /** My name and phone; the seeded person by default. UI tests pass the signed-in user's. */
-    profile: Profile? = null
+    profile: Profile? = null,
+    /** Stands in for the server's draw (FR-07, NFR-06): secure unless a test fixes it. */
+    private val random: Random = SecureRandom().asKotlinRandom()
 ) : GroupRepository {
     private val _groups = MutableStateFlow(initial)
     override val groups: StateFlow<List<Group>> = _groups.asStateFlow()
@@ -331,5 +356,90 @@ class InMemoryGroupRepository(
         val (paid, share) = Ledger.pay(g, expenseId, personId) ?: return@update g
         if (expense == null) return@update g
         paid.plus(Message.Payment(nextId(), personId, expense.payer, share, expenseId, clock()))
+    }
+
+    override fun requestSpin(
+        groupId: String,
+        title: String,
+        total: Double,
+        participants: List<String>,
+        shares: Map<String, Double>?,
+        date: Long
+    ) {
+        if (me !in participants || participants.size < 2 || total <= 0) return
+        val spin = Message.Spin(
+            id = nextId(),
+            from = me,
+            title = title.trim(),
+            total = total,
+            participants = participants,
+            shares = shares,
+            status = SpinStatus.PENDING,
+            answers = mapOf(me to true),
+            timestamp = clock(),
+            date = date
+        )
+        update(groupId) { it.plus(spin) }
+    }
+
+    override fun answerSpin(groupId: String, spinId: String, accept: Boolean) =
+        answerSpinAs(groupId, spinId, me, accept)
+
+    /**
+     * [personId]'s answer, as the server would take it (spins.pb.js): a decline falls back to the
+     * normal split paid by the creator; the last yes draws, once. Tests answer for the others.
+     */
+    fun answerSpinAs(groupId: String, spinId: String, personId: String, accept: Boolean) =
+        update(groupId) { g ->
+            val spin = g.messages.filterIsInstance<Message.Spin>()
+                .firstOrNull { it.id == spinId && it.status == SpinStatus.PENDING }
+                ?.takeIf { personId in it.participants && personId !in it.answers }
+                ?: return@update g
+            val answered = spin.copy(answers = spin.answers + (personId to accept))
+            val decided = when {
+                !accept -> answered.copy(status = SpinStatus.FALLBACK, decliner = personId)
+                answered.waitingFor.isEmpty() -> answered.copy(
+                    status = SpinStatus.DRAWN,
+                    winner = spin.participants[Wheel.pickIndex(spin.weights, random.nextDouble())]
+                )
+                else -> answered
+            }
+            g.copy(messages = g.messages.map { if (it.id == spinId) decided.settled() else it })
+                .touched()
+        }
+
+    /** Not everyone agreed within 24 hours: a normal split, as the server's sweep makes it. */
+    fun expireSpin(groupId: String, spinId: String) = update(groupId) { g ->
+        g.copy(
+            messages = g.messages.map { m ->
+                if (m is Message.Spin && m.id == spinId && m.status == SpinStatus.PENDING) {
+                    m.copy(status = SpinStatus.FALLBACK).settled()
+                } else {
+                    m
+                }
+            }
+        )
+    }
+
+    /** A decided spin becomes its bill, with the same id; a pending one stays as it is. */
+    private fun Message.Spin.settled(): Message = if (status == SpinStatus.PENDING) {
+        this
+    } else {
+        val payer = winner ?: from
+        Message.Expense(
+            id = id,
+            from = from,
+            title = title,
+            total = total,
+            payer = payer,
+            method = if (status == SpinStatus.DRAWN) PayMethod.WHEEL else PayMethod.EVEN,
+            participants = participants,
+            shares = shares,
+            paid = participants.filter { it != payer && (shares?.get(it) ?: 1.0) < 1e-6 }
+                .toSet(),
+            timestamp = timestamp,
+            date = date,
+            spin = this
+        )
     }
 }

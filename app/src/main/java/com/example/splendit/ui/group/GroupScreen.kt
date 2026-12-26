@@ -2,6 +2,7 @@ package com.example.splendit.ui.group
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -88,6 +89,8 @@ fun GroupScreen(
                 onPay = viewModel::pay,
                 onEdit = viewModel::openEdit,
                 onRetry = viewModel::retry,
+                onAnswerSpin = viewModel::answerSpin,
+                onWatchSpin = viewModel::watchSpin,
                 modifier = Modifier.weight(1f)
             )
             AddExpenseBar(onExpense = viewModel::openSheet)
@@ -314,6 +317,8 @@ private fun Transactions(
     onPay: (String) -> Unit,
     onEdit: (String) -> Unit,
     onRetry: (String) -> Unit,
+    onAnswerSpin: (String, Boolean) -> Unit,
+    onWatchSpin: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -370,11 +375,13 @@ private fun Transactions(
         items(state.transactions, key = { it.id }) { item ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (item) {
-                    is TransactionItem.Bill -> BillCard(item, onPay, onEdit)
+                    is TransactionItem.Bill -> BillCard(item, onPay, onEdit, onWatchSpin)
                     is TransactionItem.Settlement -> SettlementRow(item)
+                    is TransactionItem.SpinRequest -> SpinRequestCard(item, onAnswerSpin)
                 }
+                val retryId = (item as? TransactionItem.SpinRequest)?.retryId ?: item.id
                 item.sync?.let {
-                    SyncChip(it, onRetry = { onRetry(item.id) }, Modifier.padding(start = 6.dp))
+                    SyncChip(it, onRetry = { onRetry(retryId) }, Modifier.padding(start = 6.dp))
                 }
             }
         }
@@ -384,6 +391,65 @@ private fun Transactions(
 /** For UI tests. */
 const val TRANSACTIONS = "transactions"
 const val EDIT_EXPENSE = "edit_expense"
+const val SPIN_YES = "spin_yes"
+const val SPIN_NO = "spin_no"
+const val WATCH_SPIN = "watch_spin"
+
+/** FR-07: a spin waiting for everyone to agree; in no balance until the server decides it. */
+@Composable
+private fun SpinRequestCard(
+    spin: TransactionItem.SpinRequest,
+    onAnswer: (String, Boolean) -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .border(1.dp, Sw.colors.accent600, RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SwIcon(R.drawable.ic_wheel, size = 13.dp, tint = Sw.colors.accent300)
+            Text(
+                stringResource(R.string.spin_request),
+                style = MaterialTheme.typography.labelSmall,
+                color = Sw.colors.accent300,
+                modifier = Modifier.padding(start = 6.dp).weight(1f)
+            )
+            Text(spin.dateLabel, fontSize = 11.5.sp, color = Sw.colors.neutral500)
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                spin.title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            Text(spin.total, fontSize = 20.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+        Text(spin.line, fontSize = 13.sp)
+        Text(spin.segments, fontSize = 11.5.sp, color = Sw.colors.neutral500)
+        Text(spin.waiting, fontSize = 12.5.sp, color = Sw.colors.neutral300)
+        spin.myAnswer?.let { Tag(it) }
+        if (spin.canAnswer) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AccentOutlineButton(
+                    stringResource(R.string.spin_no),
+                    { onAnswer(spin.id, false) },
+                    modifier = Modifier.weight(1f).height(44.dp).testTag(SPIN_NO)
+                )
+                PrimaryButton(
+                    stringResource(R.string.spin_yes),
+                    { onAnswer(spin.id, true) },
+                    modifier = Modifier.weight(1f).testTag(SPIN_YES),
+                    height = 44.dp
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun SettlementRow(item: TransactionItem.Settlement) {
@@ -409,7 +475,8 @@ private fun SettlementRow(item: TransactionItem.Settlement) {
 private fun BillCard(
     bill: TransactionItem.Bill,
     onPay: (String) -> Unit,
-    onEdit: (String) -> Unit
+    onEdit: (String) -> Unit,
+    onWatch: (String) -> Unit
 ) {
     Column(
         Modifier
@@ -464,6 +531,7 @@ private fun BillCard(
                 Text(bill.shareLine, fontSize = 11.5.sp, color = Sw.colors.neutral500)
             }
         }
+        bill.spinNote?.let { Text(it, fontSize = 12.sp, color = Sw.colors.neutral400) }
         FadeDivider()
         Row(
             Modifier.heightIn(min = 30.dp),
@@ -484,6 +552,14 @@ private fun BillCard(
                     modifier = Modifier.testTag(EDIT_EXPENSE)
                 ) {
                     Text(stringResource(R.string.edit), color = Sw.colors.accent300)
+                }
+            }
+            if (bill.canWatch) {
+                TextButton(
+                    onClick = { onWatch(bill.id) },
+                    modifier = Modifier.testTag(WATCH_SPIN)
+                ) {
+                    Text(stringResource(R.string.watch_spin), color = Sw.colors.accent300)
                 }
             }
         }

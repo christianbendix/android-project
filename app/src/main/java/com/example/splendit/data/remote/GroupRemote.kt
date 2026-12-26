@@ -62,7 +62,10 @@ class PocketBaseGroupRemote(
             expenseChanges = api.list(EXPENSE_CHANGES)
                 .mapNotNull { RecordJson.record(it) as? ExpenseChangeRecord },
             profilePhotos = api.list(PROFILE_PHOTOS)
-                .mapNotNull { RecordJson.record(it) as? ProfilePhotoRecord }
+                .mapNotNull { RecordJson.record(it) as? ProfilePhotoRecord },
+            spins = api.list(SPINS).mapNotNull { RecordJson.record(it) as? SpinRecord },
+            spinResponses = api.list(SPIN_RESPONSES)
+                .mapNotNull { RecordJson.record(it) as? SpinResponseRecord }
         )
         snapshot.copy(users = usersById(groups.flatMap { it.members }.toSet()))
     }
@@ -125,7 +128,9 @@ class PocketBaseGroupRemote(
                 REMINDERS,
                 PROFILE_CHANGES,
                 EXPENSE_CHANGES,
-                PROFILE_PHOTOS
+                PROFILE_PHOTOS,
+                SPINS,
+                SPIN_RESPONSES
             )
         )
         .mapNotNull { message ->

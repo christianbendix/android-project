@@ -108,8 +108,8 @@
     <string name="who_pays">Who pays?</string>
 
     <!-- Games -->
-    <string name="spin">SPIN</string>
     <string name="round_and_round">Round and round…</string>
+    <string name="done">Done</string>
     <string name="post_and_send">Confirm &amp; send requests</string>
     <string name="nothing_sent_yet">Nothing is sent yet. Is this right?</string>
     <string name="go_back_and_change">Go back and change</string>
@@ -177,4 +177,8 @@
     <string name="error_rate_limited">Too many attempts. Please wait a moment and try again.</string>
     <string name="error_network">Can\'t reach the server. Check your connection.</string>
     <string name="error_generic">Something went wrong. Please try again.</string>
+    <string name="spin_yes">I\'m in</string>
+    <string name="spin_no">No, split it</string>
+    <string name="watch_spin">Watch the spin</string>
+    <string name="spin_request">SPIN REQUEST</string>
 </resources>

@@ -30,7 +30,7 @@ data class NotificationSettings(
         is GroupEvent.NewExpense -> newExpense
         is GroupEvent.ExpenseChanged -> expenseChanged
         is GroupEvent.Reminder -> reminders
-        is GroupEvent.WheelResult -> wheel
+        is GroupEvent.WheelResult, is GroupEvent.SpinRequested, is GroupEvent.SpinFellBack -> wheel
         // FR-05 always tells me when I join or leave a group; there is no switch for it.
         is GroupEvent.AddedToGroup,
         is GroupEvent.RemovedFromGroup -> true

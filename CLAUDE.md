@@ -35,9 +35,10 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   outbox table with a client-chosen id; it never sends them itself (see
   **Sync**). The outbox only creates records, so an edit is a record too:
   group edits (`group_changes`), expense edits and deletes (`expense_changes`;
-  a deleted expense stays, marked `deleted`), reminders, profile edits and
+  a deleted expense stays, marked `deleted`), reminders, profile edits,
   profile photos (`profile_photos`: the outbox keeps the photo's copy in app
-  storage, `PhotoStore`, and uploads it as multipart) are created like
+  storage, `PhotoStore`, and uploads it as multipart), spin requests and
+  answers (`spins`, `spin_responses`) are created like
   any write and the server hook applies them (`backend/pb_hooks/changes.pb.js`).
   Don't add update or delete requests to the outbox; add an edit record and
   apply it in the hook. A rule the app and the server share (e.g. `GroupName`:
@@ -50,6 +51,22 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   with `SeedData` is only for unit tests, UI tests and previews. `domain/`
   (`Ledger`, `ExpenseDraft`, `Wheel`, `Phone`) is pure Kotlin with no Android
   types, so debt and split rules are unit tested on the JVM.
+- **The wheel** (FR-07) is decided on the server, never on the phone. "Spin
+  the wheel" creates a `spins` request (`requestSpin`); the others answer it
+  once (`answerSpin`, `spin_responses`). `backend/pb_hooks/spins.pb.js` falls
+  back to a normal split, paid by the asker, on the first no or after 24 h
+  (`Wheel.CONSENT_MILLIS`, `SPIN_CONSENT_MS`). On the last yes it draws once,
+  with a crypto-secure number weighted by the shares (`Wheel.pickIndex` and
+  `pickIndex` in `rules.js` are the same, and a share of 0 never wins). Then
+  it creates the bill with the spin's id. A pending spin is `Message.Spin`
+  and counts in no balance. A decided one is the bill's `Message.Expense.spin`.
+  The group screen plays the stored result: by itself the first time
+  (`SeenSpins`, on the phone), on request after that. It never spins again.
+  The stop comes from `Wheel.jitterFor(id)`, so it is the same on every phone.
+  The outcome is announced when the spin's status changes. Compare it with
+  the database copy, not `state`, which can lag between the two start-up
+  reloads. Any draw in the app (only `InMemoryGroupRepository`, standing in
+  for the server) uses `SecureRandom().asKotlinRandom()`, injected.
 - **The signed-in user** is `GroupRepository.me` (the session's user id).
   There is no global "me" constant: pass `me` into `Ledger` and `ExpenseDraft`.
   `SeedData.ME` exists only for the seeded test data.
@@ -65,7 +82,8 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   through. `SyncStatus` (Pending / Synced / Failed) is on `Message` and `Group`;
   only show Pending once the outbox row is committed, so Pending always means
   "survives the app being killed". Every write of mine shows its status on
-  screen: transactions on their row; group edits, expense edits and deletes
+  screen: transactions on their row, spin requests and my answers on the
+  spin's card; group edits, expense edits and deletes
   (the deleted bill is gone) and reminders as notes above the group's list
   while unsent (`GroupUiState.notes`). A new write type needs
   the same, or the status is hidden.
@@ -132,7 +150,8 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   by other members) into local notifications; tapping one opens the group via
   `MainActivity` → `SplitwheelApp(openGroupId)`. `GroupEvent` holds only what
   FR-05 notifies: a new expense that includes me, an expense I'm on changed or
-  deleted, a reminder, the wheel's result, and me added to or removed from a
+  deleted, a reminder, the wheel (a spin asking me, its result, or its
+  fallback to a split; not for the one who said no), and me added to or removed from a
   group. Payments and other group edits are not events; they show in the group
   and on Activity. Profile has exactly the four FR-01-C switches (new expense,
   expense changed, reminder, wheel; `NotificationSettings`, stored on the
@@ -152,7 +171,8 @@ Reliability QA status: offline reads (Room cache), persistent outbox with
 background retry and backoff (WorkManager), client ids, Pending / Synced /
 Failed chips with manual retry, offline banner, and the "sent after retrying"
 notice are built and covered by T1–T4. Group edits, expense edits and
-deletes, reminders and profile edits go through the same outbox (JVM tests in
+deletes, reminders, profile edits and photos, and spin requests and answers go
+through the same outbox (JVM tests in
 `OfflineGroupRepositoryTest`).
 Not built: conflict handling (#46).
 

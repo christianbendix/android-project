@@ -85,11 +85,24 @@ class GroupNotifier(private val context: Context) {
             is GroupEvent.WheelResult -> Triple(
                 Channel.WHEEL,
                 event.groupName,
-                if (event.payer == "You") {
-                    "The wheel picked you to pay ${event.title} (${event.amount})"
-                } else {
-                    "The wheel picked ${event.payer} to pay ${event.title} (${event.amount})"
-                }
+                "${event.payer} ${if (event.payer == "You") "pay" else "pays"} for " +
+                    "${event.title} (${event.amount}): the wheel decided"
+            )
+
+            is GroupEvent.SpinRequested -> Triple(
+                Channel.WHEEL,
+                event.groupName,
+                "${event.by} wants to spin for ${event.title} (${event.amount}). Are you in?"
+            )
+
+            is GroupEvent.SpinFellBack -> Triple(
+                Channel.WHEEL,
+                event.groupName,
+                (
+                    event.decliner?.let { "$it said no to the spin" }
+                        ?: "Not everyone agreed in 24 hours"
+                    ) +
+                    ", so ${event.title} is split as usual. ${event.payer} paid."
             )
 
             is GroupEvent.RemovedFromGroup -> Triple(

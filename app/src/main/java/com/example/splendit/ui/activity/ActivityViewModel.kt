@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
-enum class ActivityKind { EXPENSE, PAYMENT, CHANGE, REMINDER }
+enum class ActivityKind { EXPENSE, PAYMENT, CHANGE, REMINDER, SPIN }
 
 /** One thing that happened in one of my groups: "Sofie added Groceries · 450 kr". */
 data class ActivityItem(
@@ -32,7 +32,9 @@ data class ActivityItem(
     val whenLabel: String,
     val timestamp: Long,
     /** The status of a write of mine; null for others' and for anything older. */
-    val sync: SyncStatus?
+    val sync: SyncStatus?,
+    /** The outbox row Retry sends again: [id], or my answer to someone's spin. */
+    val retryId: String = id
 ) {
     /** Unique across groups: an id is only unique within its group (seed and test data). */
     val key: String get() = "$groupId/$id"
@@ -98,20 +100,50 @@ class ActivityViewModel(
                 m.from,
                 m.sync
             )
+            is Message.Spin -> {
+                // Someone else's spin: the status shown is my answer's, if it isn't through.
+                val myAnswer = m.myAnswerSync?.takeIf { m.from != me }
+                val text = when {
+                    m.from == me -> "You asked to spin for ${m.title} · ${money(m.total)}"
+                    m.answers[me] == true -> "You said yes to spinning for ${m.title}"
+                    m.answers[me] == false -> "You said no to spinning for ${m.title}"
+                    else -> "${who(m.from)} wants to spin for ${m.title} · ${money(m.total)}"
+                }
+                return activityItem(
+                    g,
+                    m.id,
+                    ActivityKind.SPIN,
+                    text,
+                    m.timestamp,
+                    sync = myAnswer ?: m.sync.takeIf { m.from == me },
+                    retryId = m.myAnswerId.takeIf { myAnswer != null } ?: m.id
+                )
+            }
             // "Created the group" and the description: not events.
             is Message.System -> return null
         }
-        return ActivityItem(
-            id = m.id,
-            groupId = g.id,
-            groupName = g.name,
-            kind = kind,
-            text = text,
-            whenLabel = whenLabel(time),
-            timestamp = time,
-            sync = sync.takeIf { by == me }
-        )
+        return activityItem(g, m.id, kind, text, time, sync.takeIf { by == me })
     }
+
+    private fun activityItem(
+        g: Group,
+        id: String,
+        kind: ActivityKind,
+        text: String,
+        time: Long,
+        sync: SyncStatus?,
+        retryId: String = id
+    ) = ActivityItem(
+        id = id,
+        groupId = g.id,
+        groupName = g.name,
+        kind = kind,
+        text = text,
+        whenLabel = whenLabel(time),
+        timestamp = time,
+        sync = sync,
+        retryId = retryId
+    )
 
     private data class Entry(
         val kind: ActivityKind,

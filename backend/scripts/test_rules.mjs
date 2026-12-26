@@ -2,6 +2,7 @@
 //
 //     node backend/scripts/test_rules.mjs
 import assert from "node:assert/strict"
+import crypto from "node:crypto"
 import { createRequire } from "node:module"
 import test from "node:test"
 
@@ -85,3 +86,51 @@ test("balances in øre, and removing only at exactly 0", () => {
   assert.equal(rules.balanceOre("mads", expenses, settled), 0)
   assert.equal(rules.removeMemberProblem("mads", expenses, settled), null)
 })
+
+test("spins: a valid request, and what is refused", () => {
+  const ok = {
+    creator: "a", members: ["a", "b", "c"], participants: ["a", "b"], amountOre: 40000,
+    shares: null, title: "Dinner",
+  }
+  const problem = (o) => rules.spinProblem({ ...ok, ...o })
+  assert.equal(problem({}), null)
+  assert.equal(problem({ shares: { a: 10000, b: 30000 } }), null)
+  assert.match(problem({ title: " " }), /title/)
+  assert.match(problem({ amountOre: 0 }), /more than 0/)
+  assert.match(problem({ participants: ["a"] }), /two/)
+  assert.match(problem({ participants: ["a", "z"] }), /in the group/)
+  assert.match(problem({ participants: ["b", "c"] }), /your own/)
+  assert.match(problem({ shares: { a: 10000, b: 10000 } }), /add up/)
+  assert.match(problem({ shares: { a: 40000 } }), /everyone/)
+})
+
+test("the wheel: segments are the shares, and a share of 0 is never drawn", () => {
+  assert.deepEqual(rules.spinWeights(["a", "b"], null), [1, 1])
+  assert.deepEqual(rules.spinWeights(["a", "b"], {}), [1, 1])
+  assert.deepEqual(rules.spinWeights(["a", "b"], { a: 100, b: 300 }), [100, 300])
+  assert.equal(rules.pickIndex([0, 1, 1], 0), 1)
+  assert.equal(rules.pickIndex([1, 0, 1], 0.5), 2)
+  assert.equal(rules.pickIndex([1, 2, 1], 0.99), 2)
+  assert.equal(rules.uniformFromDigits("500000000000000"), 0.5)
+  assert.equal(rules.uniformFromDigits("000000000000000"), 0)
+})
+
+// NFR-06: the draw is fair. Same check as WheelTest in the app: 10,000 draws, each person's
+// share of wins within 2 percentage points of their share of the bill.
+for (const [name, weights] of [["equal", [1, 1, 1, 1]], ["uneven", [10000, 20000, 30000, 40000]]]) {
+  test(`10,000 secure draws match the shares (${name})`, () => {
+    const wins = weights.map(() => 0)
+    const draws = 10000
+    for (let i = 0; i < draws; i++) {
+      // As the hook does: 15 crypto-random digits.
+      let digits = ""
+      for (let d = 0; d < 15; d++) digits += crypto.randomInt(10)
+      wins[rules.pickIndex(weights, rules.uniformFromDigits(digits))]++
+    }
+    const total = weights.reduce((a, b) => a + b, 0)
+    weights.forEach((w, i) => {
+      const off = Math.abs(wins[i] / draws - w / total)
+      assert.ok(off < 0.02, `segment ${i}: ${wins[i]} wins, ${(off * 100).toFixed(2)} pp off`)
+    })
+  })
+}

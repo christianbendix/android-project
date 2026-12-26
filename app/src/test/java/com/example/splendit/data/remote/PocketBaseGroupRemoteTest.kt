@@ -91,6 +91,21 @@ class PocketBaseGroupRemoteTest {
         )
         server.enqueue(
             page(
+                """{"collectionName":"spins","id":"sp1","group":"g1","creator":"u2",
+                "title":"Firewood","amount_ore":30000,"date":"2026-12-24 00:00:00.000Z",
+                "participants":["u1","u2"],"shares":{"u1":10000,"u2":20000},"status":"drawn",
+                "winner":"u1","expense":"sp1","reason":"","decliner":"",
+                "created":"2026-12-25 12:00:00.000Z"}"""
+            )
+        )
+        server.enqueue(
+            page(
+                """{"collectionName":"spin_responses","id":"an1","group":"g1","spin":"sp1",
+                "user":"u1","accept":true,"created":"2026-12-25 12:05:00.000Z"}"""
+            )
+        )
+        server.enqueue(
+            page(
                 """{"collectionName":"users","id":"u1","name":"Peter","phone":"+4511111111"}""",
                 """{"collectionName":"users","id":"u2","name":"Sofie","phone":"+4520000002"}"""
             )
@@ -112,11 +127,17 @@ class PocketBaseGroupRemoteTest {
             server.url("/api/files/profile_photos/ph1/me_x1.jpg?thumb=200x200").toString(),
             remote.photoUrl(photo)
         )
+        val spin = snapshot.spins.single()
+        assertEquals(SpinRecord.STATUS_DRAWN to "u1", spin.status to spin.winner)
+        assertEquals(mapOf("u1" to 10_000L, "u2" to 20_000L), spin.shares)
+        assertEquals(1_798_070_400_000L, spin.date)
+        val answer = snapshot.spinResponses.single()
+        assertEquals(Triple("sp1", "u1", true), Triple(answer.spin, answer.user, answer.accept))
         val first = server.takeRequest()
         assertEquals("/api/collections/groups/records", first.requestUrl!!.encodedPath)
         assertEquals("created", first.requestUrl!!.queryParameter("sort"))
         assertEquals("2", server.takeRequest().requestUrl!!.queryParameter("page"))
-        repeat(8) { server.takeRequest() }
+        repeat(10) { server.takeRequest() }
         val users = server.takeRequest().requestUrl!!.queryParameter("filter")!!
         assertTrue(users, "id='u1'" in users && "id='u2'" in users)
     }
@@ -249,7 +270,9 @@ class PocketBaseGroupRemoteTest {
                 "reminders",
                 "profile_changes",
                 "expense_changes",
-                "profile_photos"
+                "profile_photos",
+                "spins",
+                "spin_responses"
             ),
             topics
         )

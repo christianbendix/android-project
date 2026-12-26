@@ -9,7 +9,9 @@ import com.example.splendit.auth.AuthResult
 import com.example.splendit.auth.Session
 import com.example.splendit.data.InMemoryGroupRepository
 import com.example.splendit.data.InMemoryNotificationSettingsStore
+import com.example.splendit.data.InMemorySeenSpins
 import com.example.splendit.data.NotificationSettingsStore
+import com.example.splendit.data.SeenSpins
 import com.example.splendit.data.model.Profile
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.rules.TestWatcher
@@ -26,6 +28,7 @@ class FakeAuthRule(private val initial: Session?) : TestWatcher() {
         ApplicationProvider.getApplicationContext<SplenditApplication>().container
     private lateinit var original: AuthRepository
     private lateinit var originalSettings: NotificationSettingsStore
+    private lateinit var originalSeen: SeenSpins
 
     override fun starting(description: Description) {
         original = container.authRepository
@@ -36,6 +39,8 @@ class FakeAuthRule(private val initial: Session?) : TestWatcher() {
         container.groupRepository =
             InMemoryGroupRepository(profile = initial?.let { Profile(it.name, "") })
         container.notificationSettings = InMemoryNotificationSettingsStore()
+        originalSeen = container.seenSpins
+        container.seenSpins = InMemorySeenSpins()
         // The signed-in app asks for this on Android 13+; a system dialog would cover the UI.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val context = ApplicationProvider.getApplicationContext<SplenditApplication>()
@@ -49,6 +54,7 @@ class FakeAuthRule(private val initial: Session?) : TestWatcher() {
     override fun finished(description: Description) {
         container.authRepository = original
         container.notificationSettings = originalSettings
+        container.seenSpins = originalSeen
     }
 
     class FakeAuthRepository(initial: Session?) : AuthRepository {
