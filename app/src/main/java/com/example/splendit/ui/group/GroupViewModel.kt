@@ -445,7 +445,8 @@ class GroupViewModel(
             payLabel = payLabel,
             doneLabel = doneLabel,
             sync = m.sync.takeIf { m.from == me },
-            canEdit = m.editableBy(me)
+            canEdit = m.editableBy(me),
+            payerPhoto = payer.photoUri
         )
     }
 
@@ -581,6 +582,7 @@ class GroupViewModel(
             BalanceRow(
                 id = id,
                 initials = p.initials,
+                photoUri = p.photoUri,
                 name = if (you) "You" else p.fullName,
                 line = when {
                     amount >= 0.5 -> (if (you) "are owed " else "is owed ") + fmt(amount)

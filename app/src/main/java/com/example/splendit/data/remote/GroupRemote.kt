@@ -1,5 +1,6 @@
 package com.example.splendit.data.remote
 
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,9 @@ interface GroupRemote {
 
     /** Live changes. Emits [RemoteChange.Connected] first; throws when the connection drops. */
     fun changes(): Flow<RemoteChange>
+
+    /** Where to load [photo] from once the server has it; null if it can't be shown. */
+    fun photoUrl(photo: ProfilePhotoRecord): String? = null
 }
 
 class PocketBaseGroupRemote(
@@ -56,7 +60,9 @@ class PocketBaseGroupRemote(
             profileChanges = api.list(PROFILE_CHANGES)
                 .mapNotNull { RecordJson.record(it) as? ProfileChangeRecord },
             expenseChanges = api.list(EXPENSE_CHANGES)
-                .mapNotNull { RecordJson.record(it) as? ExpenseChangeRecord }
+                .mapNotNull { RecordJson.record(it) as? ExpenseChangeRecord },
+            profilePhotos = api.list(PROFILE_PHOTOS)
+                .mapNotNull { RecordJson.record(it) as? ProfilePhotoRecord }
         )
         snapshot.copy(users = usersById(groups.flatMap { it.members }.toSet()))
     }
@@ -80,8 +86,26 @@ class PocketBaseGroupRemote(
         }
     }
 
+    override fun photoUrl(photo: ProfilePhotoRecord): String? = photo.file.takeIf {
+        it.isNotEmpty()
+    }
+        ?.let { api.fileUrl(PROFILE_PHOTOS, photo.id, it, thumb = "200x200") }
+
     override suspend fun create(record: RemoteRecord) = withContext(io) {
-        val response = api.create(record.collection, RecordJson.body(record))
+        val response = if (record is ProfilePhotoRecord) {
+            // The copy in the app's storage; gone means it can never be sent.
+            val file = File(record.localPath)
+            if (!file.isFile) throw HttpException(HttpException.GONE)
+            api.createWithFile(
+                PROFILE_PHOTOS,
+                mapOf("id" to record.id, "user" to record.user),
+                fileField = "photo",
+                file = file,
+                mimeType = "image/jpeg"
+            )
+        } else {
+            api.create(record.collection, RecordJson.body(record))
+        }
         if (response.code in 200..299) return@withContext
         // A retry after a lost response: the record is already there.
         if (response.code == 400 && api.get(record.collection, record.id).code == 200) {
@@ -100,7 +124,8 @@ class PocketBaseGroupRemote(
                 GROUP_CHANGES,
                 REMINDERS,
                 PROFILE_CHANGES,
-                EXPENSE_CHANGES
+                EXPENSE_CHANGES,
+                PROFILE_PHOTOS
             )
         )
         .mapNotNull { message ->

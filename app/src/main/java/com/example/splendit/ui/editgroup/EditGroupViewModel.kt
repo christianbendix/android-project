@@ -48,7 +48,8 @@ data class MemberItem(
     /** FR-02-C: only at exactly 0 øre. Otherwise [blockedReason] says why not. */
     val canRemove: Boolean = removable,
     /** "Owes 80 kr", "Is owed 210 kr": shown when they can't be removed yet. */
-    val blockedReason: String? = null
+    val blockedReason: String? = null,
+    val photoUri: String? = null
 )
 
 data class EditGroupUiState(
@@ -176,6 +177,7 @@ class EditGroupViewModel(
                     else -> null
                 },
                 removable = removable,
+                photoUri = p.photoUri,
                 canRemove = removable && ore == 0L,
                 blockedReason = when {
                     !removable || ore == 0L -> null

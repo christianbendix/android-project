@@ -145,6 +145,22 @@ class AccountViewModelsTest {
     }
 
     @Test
+    fun aPickedPhoto_showsOnTheProfile_andCancellingKeepsTheOldOne() = runTest {
+        val repo = InMemoryGroupRepository()
+        val vm =
+            ProfileViewModel(repo, FakeAuthRepository(session), InMemoryNotificationSettingsStore())
+        observe(vm.uiState)
+        assertNull(vm.uiState.value.photoUri)
+
+        vm.onPhotoPicked("content://media/picker/0/42")
+        assertEquals("content://media/picker/0/42", vm.uiState.value.photoUri)
+        assertEquals("content://media/picker/0/42", repo.person(repo.me).photoUri)
+
+        vm.onPhotoPicked(null)
+        assertEquals("content://media/picker/0/42", vm.uiState.value.photoUri)
+    }
+
+    @Test
     fun notificationSwitches_areSaved() = runTest {
         val store = InMemoryNotificationSettingsStore()
         val vm = ProfileViewModel(InMemoryGroupRepository(), FakeAuthRepository(session), store)

@@ -144,6 +144,7 @@ private fun GroupHeader(state: GroupUiState, onBack: () -> Unit, onInfo: () -> U
             state.memberStack.forEachIndexed { i, p ->
                 Avatar(
                     p.initials,
+                    photoUri = p.photoUri,
                     size = 26.dp,
                     fontSize = 9.5.sp,
                     modifier = Modifier.offset(x = (-8 * i).dp)
@@ -246,7 +247,7 @@ private fun BoxScope.BalancesSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Avatar(row.initials, size = 32.dp, fontSize = 11.sp)
+                Avatar(row.initials, size = 32.dp, fontSize = 11.sp, photoUri = row.photoUri)
                 Text(row.name, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Text(
                     row.line,
@@ -452,6 +453,7 @@ private fun BillCard(
         ) {
             Avatar(
                 bill.payerInitials,
+                photoUri = bill.payerPhoto,
                 size = 30.dp,
                 background = Sw.colors.accent400,
                 contentColor = MaterialTheme.colorScheme.surface,

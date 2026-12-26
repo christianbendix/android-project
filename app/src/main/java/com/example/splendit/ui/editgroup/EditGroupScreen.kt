@@ -189,7 +189,7 @@ private fun MemberRow(member: MemberItem, onRemove: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Avatar(member.initials, size = 34.dp, fontSize = 11.sp)
+        Avatar(member.initials, size = 34.dp, fontSize = 11.sp, photoUri = member.photoUri)
         Column(Modifier.weight(1f)) {
             Text(member.name, fontSize = 14.sp)
             // FR-02-C: why the remove button is off.

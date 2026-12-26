@@ -59,6 +59,7 @@ recreated) with all their expenses, payments and messages.
 | 4b | Emulator 1 | **Edit** on the bill → amount 480 → **Save changes**. | The bill shows 480 kr. Emulators 2 and 3 are notified "*‹you› changed Dinner*", and their share is 160 kr. |
 | 5 | Emulators 2, 3 | — | Notification "*‹you› added Dinner. Your share is 150 kr.*" The group says "You owe ‹you› 150 kr". (After step 4b: 160 kr; once someone has paid, **Edit** is gone: a paid bill can't change.) |
 | 6 | Emulators 2, 3 | **Pay 160 kr** on the bill. | On emulator 1 both payments are listed above the bill (newest first) and the balance drops to 0 ("Everyone is settled up"). Payments are not notified (FR-05). |
+| 7 (optional) | Emulator 2 | **Profile** → tap the round photo → pick an image (drag one onto the emulator first if its gallery is empty). | It shows at once (Pending until uploaded). Emulators 1 and 3 see it on Sofie in *Friday dinner*: group info, balances, the bill she pays. |
 
 ### If something goes wrong
 
