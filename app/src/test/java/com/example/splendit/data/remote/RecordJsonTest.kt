@@ -78,7 +78,33 @@ class RecordJsonTest {
                 1_795_199_462_500
             ),
             ReminderRecord("r1", "g1", "u1", "u2", 15_000, 1_795_199_462_500),
-            ProfileChangeRecord("pc1", "u1", "Peter Hansen", "+4511111111", 1_795_199_462_500)
+            ProfileChangeRecord("pc1", "u1", "Peter Hansen", "+4511111111", 1_795_199_462_500),
+            ExpenseRecord(
+                "e3", "g1", "u1", "Gone", 100, "u1", "even", 1_795_199_400_000,
+                listOf("u1", "u2"), null, 1_795_199_462_500, deleted = true
+            ),
+            ExpenseChangeRecord(
+                id = "x1",
+                group = "g1",
+                expense = "e1",
+                by = "u1",
+                kind = ExpenseChangeRecord.KIND_EDIT,
+                title = "Pizza and cola",
+                amountOre = 48_000,
+                date = 1_795_132_800_000,
+                payer = "u2",
+                participants = listOf("u1", "u2"),
+                shares = mapOf("u1" to 18_000L, "u2" to 30_000L),
+                created = 1_795_199_462_500
+            ),
+            ExpenseChangeRecord(
+                id = "x2",
+                group = "g1",
+                expense = "e2",
+                by = "u1",
+                kind = ExpenseChangeRecord.KIND_DELETE,
+                created = 1_795_199_462_500
+            )
         )
 
         records.forEach { assertEquals(it, RecordJson.stored(RecordJson.stored(it))) }

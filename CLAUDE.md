@@ -34,7 +34,8 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   realtime (SSE) changes, and clears the cache on logout. Writes go into the
   outbox table with a client-chosen id; it never sends them itself (see
   **Sync**). The outbox only creates records, so an edit is a record too:
-  group edits (`group_changes`), reminders and profile edits are created like
+  group edits (`group_changes`), expense edits and deletes (`expense_changes`;
+  a deleted expense stays, marked `deleted`), reminders and profile edits are created like
   any write and the server hook applies them (`backend/pb_hooks/changes.pb.js`).
   Don't add update or delete requests to the outbox; add an edit record and
   apply it in the hook. A rule the app and the server share (e.g. `GroupName`:
@@ -59,8 +60,9 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   through. `SyncStatus` (Pending / Synced / Failed) is on `Message` and `Group`;
   only show Pending once the outbox row is committed, so Pending always means
   "survives the app being killed". Every write of mine shows its status on
-  screen: transactions on their row, group edits and reminders as notes above
-  the group's list while unsent (`GroupUiState.notes`). A new write type needs
+  screen: transactions on their row; group edits, expense edits and deletes
+  (the deleted bill is gone) and reminders as notes above the group's list
+  while unsent (`GroupUiState.notes`). A new write type needs
   the same, or the status is hidden.
 - **Group screen** (FR-04-B) — my balance on top, then the transactions
   (expenses and settlements, `TransactionItem`) newest first: by the day it
@@ -133,8 +135,9 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
 Reliability QA status: offline reads (Room cache), persistent outbox with
 background retry and backoff (WorkManager), client ids, Pending / Synced /
 Failed chips with manual retry, offline banner, and the "sent after retrying"
-notice are built and covered by T1–T4. Group edits, reminders and profile
-edits go through the same outbox (JVM tests in `OfflineGroupRepositoryTest`).
+notice are built and covered by T1–T4. Group edits, expense edits and
+deletes, reminders and profile edits go through the same outbox (JVM tests in
+`OfflineGroupRepositoryTest`).
 Not built: conflict handling (#46).
 
 ## Conventions

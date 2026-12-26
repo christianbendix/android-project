@@ -105,3 +105,53 @@ onRecordCreateRequest((e) => {
   if (phone) user.set("phone", phone)
   e.app.save(user)
 }, "profile_changes")
+
+// expense_changes (1795700000): the creator edits or deletes a split expense nobody has paid.
+onRecordCreateRequest((e) => {
+  const rules = require(`${__hooks}/rules.js`)
+  const change = e.record
+
+  let expense
+  try {
+    expense = e.app.findRecordById("expenses", change.getString("expense"))
+  } catch (err) {
+    throw new BadRequestError("No such expense.")
+  }
+  if (expense.getString("group") !== change.getString("group")) {
+    throw new BadRequestError("That expense is in another group.")
+  }
+  const group = e.app.findRecordById("groups", expense.getString("group"))
+  const paid = e.app.findRecordsByFilter(
+    "payments", "expense = {:id}", "", 1, 0, { id: expense.id },
+  )
+  // A JSON field reads back as its raw text.
+  const shares = JSON.parse(change.getString("shares") || "null")
+  const problem = rules.expenseChangeProblem({
+    expense: { deleted: expense.getBool("deleted"), method: expense.getString("method") },
+    paidCount: paid.length,
+    members: group.getStringSlice("members"),
+    change: {
+      kind: change.getString("kind"),
+      title: change.getString("title"),
+      amountOre: change.getInt("amount_ore"),
+      payer: change.getString("payer"),
+      participants: change.getStringSlice("participants"),
+      shares: shares,
+    },
+  })
+  if (problem) throw new BadRequestError(problem)
+
+  e.next()
+
+  if (change.getString("kind") === "delete") {
+    expense.set("deleted", true)
+  } else {
+    expense.set("title", change.getString("title").trim())
+    expense.set("amount_ore", change.getInt("amount_ore"))
+    expense.set("date", change.getString("date"))
+    expense.set("payer", change.getString("payer"))
+    expense.set("participants", change.getStringSlice("participants"))
+    expense.set("shares", shares && Object.keys(shares).length > 0 ? shares : null)
+  }
+  e.app.save(expense)
+}, "expense_changes")

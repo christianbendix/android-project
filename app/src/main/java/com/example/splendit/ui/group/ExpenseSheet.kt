@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DisplayMode
@@ -105,7 +106,7 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                stringResource(R.string.new_expense),
+                stringResource(if (sheet.editing) R.string.edit_expense else R.string.new_expense),
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f)
@@ -128,11 +129,47 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
         DateRow(sheet, viewModel::onDateChange)
         Participants(sheet, viewModel)
         SplitSection(sheet, viewModel)
-        Methods(d.method, viewModel::onMethodChange)
+        // A spin's result can't be changed, so an edit stays a split.
+        if (!sheet.editing) Methods(d.method, viewModel::onMethodChange)
         if (sheet.payerChips.isNotEmpty()) Payer(sheet, viewModel)
-        PrimaryButton(sheet.continueLabel, viewModel::startGame, enabled = sheet.canContinue)
+        PrimaryButton(
+            sheet.continueLabel,
+            if (sheet.editing) viewModel::saveEdit else viewModel::startGame,
+            enabled = sheet.canContinue
+        )
+        if (sheet.editing) DeleteExpense(viewModel::deleteEditing)
     }
 }
+
+/** Asks once before deleting: everyone on the expense is told. */
+@Composable
+private fun DeleteExpense(onDelete: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    TextButton(
+        onClick = { asking = true },
+        modifier = Modifier.fillMaxWidth().testTag(DELETE_EXPENSE)
+    ) {
+        Text(stringResource(R.string.delete_expense), color = MaterialTheme.colorScheme.error)
+    }
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(stringResource(R.string.delete_expense_title)) },
+            text = { Text(stringResource(R.string.delete_expense_text)) },
+            confirmButton = {
+                TextButton(onClick = onDelete, modifier = Modifier.testTag(DELETE_CONFIRM)) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { asking = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+}
+
+const val DELETE_EXPENSE = "delete_expense"
+const val DELETE_CONFIRM = "delete_expense_confirm"
 
 /** For UI tests: the fields have no visible label of their own. */
 const val AMOUNT_FIELD = "expense_amount"

@@ -147,6 +147,74 @@ def edits_and_reminders(admin_pb):
     print("OK: you change your own name and phone, not someone else's, and not to a taken one.")
 
 
+def expense_changes(admin_pb):
+    """Editing and deleting an expense (1795700000), on a fresh expense in Roskilde."""
+    roskilde = pid("groskilde")
+    mads, sofie, emil = (pid(k) for k in ("mads", "sofie", "emil"))
+    m, s = login("mads@example.com"), login("sofie@example.com")
+
+    def expense(key):
+        status, body = admin_pb.request("GET", f"/api/collections/expenses/records/{pid(key)}")
+        assert status == 200, body
+        return body
+
+    def new_expense(key, method="even"):
+        assert post(m, "expenses", {
+            "id": pid(key), "group": roskilde, "creator": mads, "title": "Firewood",
+            "amount_ore": 30000, "payer": mads, "method": method,
+            "date": "2026-12-20 00:00:00.000Z", "participants": [mads, sofie, emil],
+        }) == 200
+
+    def change(pb, by, key, target, kind, **edit):
+        return post(pb, "expense_changes", {
+            "id": pid(key), "group": roskilde, "expense": pid(target), "by": by,
+            "kind": kind, **edit,
+        })
+
+    new_expense("efire")
+    edit = {
+        "title": "Firewood and coal", "amount_ore": 36000, "payer": sofie,
+        "date": "2026-12-21 00:00:00.000Z", "participants": [mads, sofie],
+        "shares": {mads: 12000, sofie: 24000},
+    }
+    assert change(m, mads, "xedit1", "efire", "edit", **edit) == 200
+    e = expense("efire")
+    assert (e["title"], e["amount_ore"], e["payer"]) == ("Firewood and coal", 36000, sofie), e
+    assert e["participants"] == [mads, sofie] and e["shares"] == {mads: 12000, sofie: 24000}, e
+    assert e["date"].startswith("2026-12-21"), e
+    print("OK: the creator edits an expense; the server applies it.")
+
+    assert change(s, sofie, "xedit2", "efire", "edit", **edit) in (400, 403), "only the creator"
+    assert change(m, mads, "xedit3", "efire", "edit", **{**edit, "amount_ore": 0}) == 400
+    bad_shares = {**edit, "shares": {mads: 1, sofie: 2}}
+    assert change(m, mads, "xedit4", "efire", "edit", **bad_shares) == 400
+    outsider = {**edit, "participants": [mads, pid("oliver")], "shares": None}
+    assert change(m, mads, "xedit5", "efire", "edit", **outsider) == 400
+    assert change(m, mads, "xedit1", "efire", "edit", **edit) == 400, "a resend is refused"
+    new_expense("espin", method="wheel")
+    assert change(m, mads, "xedit6", "espin", "edit", **edit) == 400, "a spin can't be edited"
+    assert expense("efire")["amount_ore"] == 36000
+    print("OK: someone else's edit, a 0 amount, wrong shares, an outsider and a spin are refused.")
+
+    # Mads pays Sofie his share: now the expense can't change any more.
+    assert post(m, "payments", {
+        "id": pid("pfire"), "group": roskilde, "expense": pid("efire"),
+        "from": mads, "to": sofie, "amount_ore": 12000,
+    }) == 200
+    assert change(m, mads, "xdel1", "efire", "delete") == 400
+    assert not expense("efire")["deleted"]
+
+    new_expense("ecoal")
+    assert change(m, mads, "xdel2", "ecoal", "delete") == 200
+    assert expense("ecoal")["deleted"]
+    assert login("emil@example.com").exists("expense_changes", pid("xdel2")), "members see it"
+    assert post(login("emil@example.com"), "payments", {
+        "id": pid("pcoal"), "group": roskilde, "expense": pid("ecoal"),
+        "from": emil, "to": mads, "amount_ore": 10000,
+    }) in (400, 403), "a deleted expense can't be paid"
+    print("OK: a paid expense can't change; an unpaid one is deleted and can't be paid.")
+
+
 def group_names(pb):
     status, body = pb.request("GET", "/api/collections/groups/records")
     assert status == 200, body
@@ -206,6 +274,7 @@ def main():
             print("OK: a fresh server works, and people only see those they share a group with.")
 
             edits_and_reminders(pb)
+            expense_changes(pb)
         finally:
             stop(server)
 

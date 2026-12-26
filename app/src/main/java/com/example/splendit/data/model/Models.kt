@@ -87,7 +87,15 @@ sealed interface Message {
         override val sync: SyncStatus = SyncStatus.SYNCED,
         /** The day it happened (FR-03), as [com.example.splendit.domain.ExpenseDate] stores it. */
         val date: Long = com.example.splendit.domain.ExpenseDate.day(timestamp)
-    ) : Message
+    ) : Message {
+        /** Nobody has paid a share yet (a share covered by me doesn't count). */
+        val unpaid: Boolean
+            get() = paid.none { it != payer && (shares?.get(it) ?: 1.0) > 1e-9 }
+
+        /** FR-05: its creator can edit or delete a split expense nobody has paid yet. */
+        fun editableBy(me: String): Boolean =
+            from == me && method == PayMethod.EVEN && unpaid && sync != SyncStatus.FAILED
+    }
 }
 
 data class Group(

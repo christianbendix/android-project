@@ -55,9 +55,10 @@ recreated) with all their expenses, payments and messages.
 | 1 | Emulator 1 | **Create account**: name, email, phone (🇩🇰 +45 is the default; 8 digits), password. | Signed straight in; empty home screen. |
 | 2 | Emulator 1 | **+** → name *"Friday dinner"*, a description. *Phone or email* tab: add `20000002` and `20000003`. **Create group**. | Sofie and Mads appear as found and selected; the group opens on *Your balance* (0 kr) and "No expenses yet". |
 | 3 | Emulators 2, 3 | — | Notification "*‹you› added you to the group*". Tap it: the app opens in *Friday dinner*. |
-| 4 | Emulator 1 | **Expense** → *Dinner*, 450, *When was it?* stays **Today** (tap it to pick yesterday if you like; later days can't be picked), everyone in, **Already paid — split it** (you are picked as the payer) → **Send requests** → **Post & send requests**. | The bill appears for everyone at once. |
-| 5 | Emulators 2, 3 | — | Notification "*‹you› added Dinner. Your share is 150 kr.*" The group says "You owe ‹you› 150 kr". |
-| 6 | Emulators 2, 3 | **Pay 150 kr** on the bill. | Emulator 1 is notified "*Sofie paid you 150 kr*", then Mads; both payments are listed above the bill (newest first) and the balance drops to 0 ("Everyone is settled up"). |
+| 4 | Emulator 1 | **Expense** → *Dinner*, 450, *When was it?* stays **Today** (tap it to pick yesterday if you like; later days can't be picked), everyone in, **Already paid — split it** (you are picked as the payer) → **Send requests** → **Confirm & send requests**. | The bill appears for everyone at once. |
+| 4b | Emulator 1 | **Edit** on the bill → amount 480 → **Save changes**. | The bill shows 480 kr. Emulators 2 and 3 are notified "*‹you› changed Dinner*", and their share is 160 kr. |
+| 5 | Emulators 2, 3 | — | Notification "*‹you› added Dinner. Your share is 150 kr.*" The group says "You owe ‹you› 150 kr". (After step 4b: 160 kr; once someone has paid, **Edit** is gone: a paid bill can't change.) |
+| 6 | Emulators 2, 3 | **Pay 160 kr** on the bill. | Emulator 1 is notified "*Sofie paid you 160 kr*", then Mads; both payments are listed above the bill (newest first) and the balance drops to 0 ("Everyone is settled up"). |
 
 ### If something goes wrong
 

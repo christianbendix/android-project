@@ -75,6 +75,14 @@ class PocketBaseGroupRemoteTest {
         server.enqueue(page()) // profile changes
         server.enqueue(
             page(
+                """{"collectionName":"expense_changes","id":"x1","group":"g1","expense":"e1",
+                "by":"u2","kind":"edit","title":"Wine","amount_ore":36000,"payer":"u2",
+                "date":"2026-12-24 00:00:00.000Z","participants":["u1","u2"],"shares":{},
+                "created":"2026-12-25 10:00:00.000Z"}"""
+            )
+        )
+        server.enqueue(
+            page(
                 """{"collectionName":"users","id":"u1","name":"Peter","phone":"+4511111111"}""",
                 """{"collectionName":"users","id":"u2","name":"Sofie","phone":"+4520000002"}"""
             )
@@ -85,11 +93,16 @@ class PocketBaseGroupRemoteTest {
         assertEquals(listOf("g1", "g2"), snapshot.groups.map { it.id })
         assertEquals(setOf("Peter", "Sofie"), snapshot.users.map { it.name }.toSet())
         assertEquals("Lisbon", snapshot.groupChanges.single().text)
+        val change = snapshot.expenseChanges.single()
+        assertEquals(ExpenseChangeRecord.KIND_EDIT to 36_000L, change.kind to change.amountOre)
+        assertEquals(listOf("u1", "u2"), change.participants)
+        assertNull("{} is an equal split", change.shares)
+        assertEquals(1_798_070_400_000L, change.date)
         val first = server.takeRequest()
         assertEquals("/api/collections/groups/records", first.requestUrl!!.encodedPath)
         assertEquals("created", first.requestUrl!!.queryParameter("sort"))
         assertEquals("2", server.takeRequest().requestUrl!!.queryParameter("page"))
-        repeat(6) { server.takeRequest() }
+        repeat(7) { server.takeRequest() }
         val users = server.takeRequest().requestUrl!!.queryParameter("filter")!!
         assertTrue(users, "id='u1'" in users && "id='u2'" in users)
     }
@@ -192,7 +205,8 @@ class PocketBaseGroupRemoteTest {
                 "messages",
                 "group_changes",
                 "reminders",
-                "profile_changes"
+                "profile_changes",
+                "expense_changes"
             ),
             topics
         )

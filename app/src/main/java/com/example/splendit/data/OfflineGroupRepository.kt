@@ -14,6 +14,8 @@ import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.Profile
 import com.example.splendit.data.model.SyncStatus
+import com.example.splendit.data.remote.EXPENSES
+import com.example.splendit.data.remote.ExpenseChangeRecord
 import com.example.splendit.data.remote.ExpenseRecord
 import com.example.splendit.data.remote.GROUPS
 import com.example.splendit.data.remote.GroupChangeRecord
@@ -296,6 +298,8 @@ class OfflineGroupRepository(
     private fun peopleIn(record: RemoteRecord): Set<String> = when (record) {
         is GroupRecord -> record.members.toSet() + record.admin
         is ExpenseRecord -> record.participants.toSet() + record.payer + record.creator
+        is ExpenseChangeRecord -> record.participants.toSet() + record.by +
+            record.payer.ifEmpty { record.by }
         is PaymentRecord -> setOf(record.from, record.to)
         is MessageRecord -> setOf(record.from)
         is GroupChangeRecord -> setOf(record.by) + record.member.ifEmpty { record.by }
@@ -312,6 +316,7 @@ class OfflineGroupRepository(
         val author = when (record) {
             is GroupRecord -> record.admin
             is ExpenseRecord -> record.creator
+            is ExpenseChangeRecord -> record.by
             is PaymentRecord -> record.from
             is MessageRecord -> record.from
             is GroupChangeRecord -> record.by
@@ -337,6 +342,24 @@ class OfflineGroupRepository(
                 )
             } else {
                 null
+            }
+
+            is ExpenseChangeRecord -> {
+                // Before and after the change: someone taken off an expense hears of it too.
+                val before = synchronized(lock) { state.records["$EXPENSES/${record.expense}"] }
+                    as? ExpenseRecord
+                val involved = record.participants + before?.participants.orEmpty()
+                if (me in involved) {
+                    GroupEvent.ExpenseChanged(
+                        groupId,
+                        groupName,
+                        person(author).shortName,
+                        record.title.ifBlank { before?.title ?: "an expense" },
+                        deleted = record.kind == ExpenseChangeRecord.KIND_DELETE
+                    )
+                } else {
+                    null
+                }
             }
 
             is PaymentRecord -> if (record.to == me) {
@@ -382,6 +405,7 @@ class OfflineGroupRepository(
     private fun groupOf(record: RemoteRecord): String? = when (record) {
         is GroupRecord -> record.id
         is ExpenseRecord -> record.group
+        is ExpenseChangeRecord -> record.group
         is PaymentRecord -> record.group
         is MessageRecord -> record.group
         is GroupChangeRecord -> record.group
@@ -564,6 +588,55 @@ class OfflineGroupRepository(
         write(record, "${record.title} · ${format(total)}")
     }
 
+    /** My expense in [groupId] that I may still change, as the screen shows it now. */
+    private fun editable(groupId: String, expenseId: String): Message.Expense? =
+        group(groupId)?.messages?.filterIsInstance<Message.Expense>()
+            ?.firstOrNull { it.id == expenseId }
+            ?.takeIf { it.editableBy(me) }
+
+    override fun editExpense(
+        groupId: String,
+        expenseId: String,
+        title: String,
+        total: Double,
+        payer: String,
+        participants: List<String>,
+        shares: Map<String, Double>?,
+        date: Long
+    ) {
+        val before = editable(groupId, expenseId) ?: return
+        if (total <= 0 || title.isBlank()) return
+        val amountOre = (total * 100).roundToLong()
+        val record = ExpenseChangeRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            expense = expenseId,
+            by = me,
+            kind = ExpenseChangeRecord.KIND_EDIT,
+            title = title.trim(),
+            amountOre = amountOre,
+            date = date,
+            payer = payer,
+            participants = participants,
+            shares = shares?.let { toOre(it, participants, amountOre, payer) },
+            created = clock()
+        )
+        write(record, "Change to ${before.title} · ${format(total)}")
+    }
+
+    override fun deleteExpense(groupId: String, expenseId: String) {
+        val before = editable(groupId, expenseId) ?: return
+        val record = ExpenseChangeRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            expense = expenseId,
+            by = me,
+            kind = ExpenseChangeRecord.KIND_DELETE,
+            created = clock()
+        )
+        write(record, "Delete ${before.title}")
+    }
+
     override fun pay(groupId: String, expenseId: String, personId: String) {
         // Members can only record their own payments; the server enforces the same rule.
         if (personId != me) return
@@ -694,6 +767,13 @@ class OfflineGroupRepository(
             .map { it.first }
             .filterIsInstance<GroupChangeRecord>()
             .groupBy { it.group }
+        // The same for my expense edits and deletes, oldest first.
+        val pendingExpenseChanges = queued
+            .filter { (_, sync) -> sync == SyncStatus.PENDING }
+            .map { it.first }
+            .filterIsInstance<ExpenseChangeRecord>()
+            .groupBy { it.expense }
+        val expenseTitles = all.filterIsInstance<ExpenseRecord>().associate { it.id to it.title }
 
         val users = profiled(s)
         fun name(id: String) = users[id]?.name?.trim().orEmpty().ifEmpty { "Someone" }
@@ -715,8 +795,22 @@ class OfflineGroupRepository(
                 }
                 timeline.forEach { r ->
                     when (r) {
-                        is ExpenseRecord -> add(
-                            r.toMessage(paymentsByExpense[r.id].orEmpty(), statusOf(r))
+                        is ExpenseRecord -> pendingExpenseChanges[r.id].orEmpty()
+                            .fold<ExpenseChangeRecord, ExpenseRecord?>(r) { e, c -> e?.edited(c) }
+                            // A deleted expense is history only: not shown, not in any balance.
+                            ?.takeIf { !it.deleted }
+                            ?.let {
+                                add(it.toMessage(paymentsByExpense[r.id].orEmpty(), statusOf(r)))
+                            }
+
+                        is ExpenseChangeRecord -> add(
+                            Message.Change(
+                                r.id,
+                                r.by,
+                                expenseChangeText(r, expenseTitles[r.expense], me),
+                                r.created,
+                                statusOf(r)
+                            )
                         )
 
                         is PaymentRecord -> add(
@@ -770,6 +864,30 @@ class OfflineGroupRepository(
                 reminded = reminded
             )
         }.sortedByDescending { it.updated }
+    }
+
+    /** This expense as it will be once the server has applied [change]. */
+    private fun ExpenseRecord.edited(change: ExpenseChangeRecord): ExpenseRecord =
+        when (change.kind) {
+            ExpenseChangeRecord.KIND_DELETE -> copy(deleted = true)
+            ExpenseChangeRecord.KIND_EDIT -> copy(
+                title = change.title,
+                amountOre = change.amountOre,
+                date = change.date,
+                payer = change.payer,
+                participants = change.participants,
+                shares = change.shares
+            )
+            else -> this
+        }
+
+    /** "You changed “Pizza” · 360 kr", "Sofie deleted “Pizza”". */
+    private fun expenseChangeText(c: ExpenseChangeRecord, title: String?, me: String): String {
+        val by = if (c.by == me) "You" else person(c.by).shortName
+        return when (c.kind) {
+            ExpenseChangeRecord.KIND_DELETE -> "$by deleted “${title ?: "an expense"}”"
+            else -> "$by changed “${c.title}” · ${format(c.amountOre / 100.0)}"
+        }
     }
 
     /** [group] as it will be once the server has applied [change]. */

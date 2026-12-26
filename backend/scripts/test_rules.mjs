@@ -17,3 +17,32 @@ test("group names: required, trimmed, at most 40 characters", () => {
   assert.equal(rules.groupNameProblem("  " + "x".repeat(40) + "  "), null)
   assert.match(rules.groupNameProblem("x".repeat(41)), /at most 40/)
 })
+
+test("expense changes: only a split expense nobody has paid, and a valid edit", () => {
+  const members = ["a", "b", "c"]
+  const expense = { deleted: false, method: "even" }
+  const edit = {
+    kind: "edit", title: "Pizza", amountOre: 30000, payer: "a",
+    participants: ["a", "b"], shares: null,
+  }
+  const problem = (overrides) => rules.expenseChangeProblem({
+    expense, paidCount: 0, members, change: { ...edit, ...overrides }, ...overrides.$,
+  })
+  assert.equal(problem({}), null)
+  assert.equal(problem({ kind: "delete" }), null)
+  assert.equal(problem({ shares: { a: 10000, b: 20000 } }), null)
+
+  assert.match(problem({ $: { expense: { ...expense, method: "wheel" } } }), /spin/)
+  assert.match(problem({ $: { expense: { ...expense, deleted: true } } }), /deleted/)
+  assert.match(problem({ $: { paidCount: 1 } }), /already paid/)
+  assert.match(problem({ kind: "delete", $: { paidCount: 1 } }), /already paid/)
+  assert.match(problem({ title: "  " }), /title/)
+  assert.match(problem({ amountOre: 0 }), /more than 0/)
+  assert.match(problem({ amountOre: 12.5 }), /more than 0/)
+  assert.match(problem({ participants: ["a"] }), /at least two/)
+  assert.match(problem({ participants: ["a", "z"] }), /in the group/)
+  assert.match(problem({ payer: "z" }), /payer/)
+  assert.match(problem({ shares: { a: 10000 } }), /everyone/)
+  assert.match(problem({ shares: { a: 10000, b: 10000 } }), /add up/)
+  assert.match(problem({ shares: { a: -1, b: 30001 } }), /0 or more/)
+})
