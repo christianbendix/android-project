@@ -53,11 +53,11 @@ recreated) with all their expenses, payments and messages.
 | # | Where | Do | You should see |
 | --- | --- | --- | --- |
 | 1 | Emulator 1 | **Create account**: name, email, phone (🇩🇰 +45 is the default; 8 digits), password. | Signed straight in; empty home screen. |
-| 2 | Emulator 1 | **+** → name *"Friday dinner"*, a description. *Phone or email* tab: add `20000002` and `20000003`. **Create group**. | Sofie and Mads appear as found and selected; the group opens with "You created the group". |
+| 2 | Emulator 1 | **+** → name *"Friday dinner"*, a description. *Phone or email* tab: add `20000002` and `20000003`. **Create group**. | Sofie and Mads appear as found and selected; the group opens on *Your balance* (0 kr) and "No expenses yet". |
 | 3 | Emulators 2, 3 | — | Notification "*‹you› added you to the group*". Tap it: the app opens in *Friday dinner*. |
 | 4 | Emulator 1 | **Expense** → *Dinner*, 450, *When was it?* stays **Today** (tap it to pick yesterday if you like; later days can't be picked), everyone in, **Already paid — split it** (you are picked as the payer) → **Send requests** → **Post & send requests**. | The bill appears for everyone at once. |
 | 5 | Emulators 2, 3 | — | Notification "*‹you› added Dinner. Your share is 150 kr.*" The group says "You owe ‹you› 150 kr". |
-| 6 | Emulators 2, 3 | **Pay 150 kr** on the bill. | Emulator 1 is notified "*Sofie paid you 150 kr*", then Mads; the feed shows both payments and the balance drops to 0 ("Everyone is settled up"). |
+| 6 | Emulators 2, 3 | **Pay 150 kr** on the bill. | Emulator 1 is notified "*Sofie paid you 150 kr*", then Mads; both payments are listed above the bill (newest first) and the balance drops to 0 ("Everyone is settled up"). |
 
 ### If something goes wrong
 
@@ -70,11 +70,13 @@ recreated) with all their expenses, payments and messages.
 
 ## What is real and what isn't yet
 
-- Real: accounts, groups, members, expenses, payments and chat messages are stored in
+- Real: accounts, groups, members, expenses and payments are stored in
   PocketBase, only members can read them, and changes reach the other phones in realtime.
 - A write that fails because of the network shows at once and is retried in the background
   until it goes through, without duplicates. It is kept in the outbox on the phone, so it
   survives the app being killed.
-- Not on the server yet: photos in the chat (the photo button is hidden), and the wheel draw,
+- Chat was dropped from the spec: a group opens on your balance and its transactions,
+  newest first. Old chat messages stay on the server but are not shown.
+- Not on the server yet: the wheel draw,
   which runs on the phone that posts the bill and is stored as the result (FR-07 asks for a
   draw on the server). The wheel is the only game: the jackpot and high card were dropped.

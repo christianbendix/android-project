@@ -45,7 +45,10 @@
     <string name="remove_member">Remove %1$s</string>
     <string name="only_admin_edits">Only %1$s, the admin, can change the group.</string>
     <string name="lookup_member">They are in the group already.</string>
-    <string name="see_balances">See everyone\'s balance</string>
+    <string name="see_balances">All balances</string>
+    <string name="your_balance">Your balance</string>
+    <string name="transactions">Transactions</string>
+    <string name="no_transactions">No expenses yet. Add the first one below.</string>
     <string name="balances">Balances</string>
     <string name="who_owes_whom">Who owes whom</string>
     <string name="everyone_settled">Everyone is settled up.</string>
@@ -74,10 +77,6 @@
     <string name="create_and_add_expense">Create &amp; add expense</string>
 
     <!-- Group -->
-    <string name="photo">Photo</string>
-    <string name="send_photo">Send photo</string>
-    <string name="message">Message</string>
-    <string name="send">Send</string>
     <string name="expense">Expense</string>
 
     <!-- New expense -->

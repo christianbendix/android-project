@@ -39,8 +39,6 @@ object SeedData {
             unread = 2,
             messages = listOf(
                 Message.System("1", "Mads created the group"),
-                Message.Text("2", "sofie", "Tent is packed. Who is on groceries?"),
-                Message.Text("3", "mads", "I will grab them — the wheel decides who pays."),
                 Message.Expense(
                     id = "4",
                     from = "mads",
@@ -52,11 +50,7 @@ object SeedData {
                     paid = setOf("sofie"),
                     timestamp = 100
                 ),
-                Message.System(
-                    "5",
-                    "Sofie sent 210 kr to Mads"
-                ),
-                Message.Text("6", "emil", "Rigged wheel. Paying later.")
+                Message.Payment("5", "sofie", "mads", 210.0, expenseId = "4", timestamp = 110)
             )
         ),
         Group(
@@ -80,7 +74,7 @@ object SeedData {
                     paid = setOf("oliver"),
                     timestamp = 90
                 ),
-                Message.Text("3", "ida", "Sending tonight!")
+                Message.Payment("p3", "oliver", ME, 80.0, expenseId = "2", timestamp = 95)
             )
         ),
         Group(
@@ -105,8 +99,7 @@ object SeedData {
                     paid = setOf("emil"),
                     timestamp = 80
                 ),
-                Message.Image("3", "clara", null),
-                Message.Text("4", "clara", "This is the view from the flat")
+                Message.Payment("p3", "emil", ME, 600.0, expenseId = "2", timestamp = 85)
             )
         ),
         Group(
@@ -130,7 +123,9 @@ object SeedData {
                     paid = setOf(ME, "mads", "lucas"),
                     timestamp = 70
                 ),
-                Message.Text("3", "mads", "Same time next week?")
+                Message.Payment("p3", ME, "oliver", 90.0, expenseId = "2", timestamp = 72),
+                Message.Payment("p4", "mads", "oliver", 90.0, expenseId = "2", timestamp = 73),
+                Message.Payment("p5", "lucas", "oliver", 90.0, expenseId = "2", timestamp = 74)
             )
         )
     )

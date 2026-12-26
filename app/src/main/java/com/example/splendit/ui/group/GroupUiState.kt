@@ -7,39 +7,18 @@ import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.ExpenseDraft
 
 /**
- * One row of the group chat, already formatted for display. [sync] is set on my own writes
- * (null: no status chip).
+ * One row of the group's transaction list (FR-04-B), already formatted for display. Newest
+ * first. [sync] is set on my own writes (null: no status chip).
  */
-sealed interface ChatItem {
+sealed interface TransactionItem {
     val id: String
     val sync: SyncStatus?
 
-    data class System(
-        override val id: String,
-        val text: String,
-        override val sync: SyncStatus? = null
-    ) : ChatItem
-
-    data class Bubble(
-        override val id: String,
-        val mine: Boolean,
-        val sender: String?,
-        val text: String,
-        override val sync: SyncStatus? = null
-    ) : ChatItem
-
-    data class Photo(
-        override val id: String,
-        val mine: Boolean,
-        val sender: String?,
-        val uri: String?,
-        override val sync: SyncStatus? = null
-    ) : ChatItem
-
     data class Bill(
         override val id: String,
-        val mine: Boolean,
-        val sender: String?,
+        /** "Added by Mads", or null when I added it. */
+        val addedBy: String?,
+        /** "SPIN" or "SPLIT". */
         val method: String,
         val title: String,
         val total: String,
@@ -54,8 +33,24 @@ sealed interface ChatItem {
         /** Non-null when the bill is done from my point of view. */
         val doneLabel: String?,
         override val sync: SyncStatus? = null
-    ) : ChatItem
+    ) : TransactionItem
+
+    /** Someone paid their share: "Sofie paid Mads". */
+    data class Settlement(
+        override val id: String,
+        val fromInitials: String,
+        val line: String,
+        val amount: String,
+        val dateLabel: String,
+        override val sync: SyncStatus? = null
+    ) : TransactionItem
 }
+
+/**
+ * A write of mine that isn't a transaction (a group edit or a reminder), shown above the list
+ * only while it is Pending or Failed, so its status is never hidden.
+ */
+data class PendingNote(val id: String, val text: String, val sync: SyncStatus)
 
 enum class BalanceTone { OWE, OWED, SETTLED }
 
@@ -158,13 +153,14 @@ data class GroupUiState(
     val initials: String = "",
     val photoUri: String? = null,
     val memberNames: String = "",
-    val canSendPhotos: Boolean = true,
     val memberStack: List<Person> = emptyList(),
+    /** My balance in the group, signed: "−210 kr", "+160 kr", "0 kr". */
+    val balanceAmount: String = "",
     val balanceText: String = "",
     val balanceTone: BalanceTone = BalanceTone.SETTLED,
     val settleLabel: String? = null,
-    val items: List<ChatItem> = emptyList(),
-    val chatText: String = "",
+    val notes: List<PendingNote> = emptyList(),
+    val transactions: List<TransactionItem> = emptyList(),
     val sheet: ExpenseSheetUiState? = null,
     val game: GameUiState? = null,
     val balances: BalancesUiState? = null

@@ -31,11 +31,12 @@ class InMemoryGroupRepositoryTest {
     }
 
     @Test
-    fun payingPostsSystemMessage() = runTest {
+    fun payingAddsASettlement() = runTest {
         val repo = InMemoryGroupRepository()
         repo.pay("g1", "4", ME)
-        val last = repo.group("g1")!!.messages.last() as Message.System
-        assertEquals("You sent 210 kr to Mads", last.text)
+        val last = repo.group("g1")!!.messages.last() as Message.Payment
+        assertEquals(listOf(ME, "mads", "4"), listOf(last.from, last.to, last.expenseId))
+        assertEquals(210.0, last.amount, 1e-9)
         assertEquals(0.0, Ledger.balance(repo.group("g1")!!, ME), 1e-9)
     }
 

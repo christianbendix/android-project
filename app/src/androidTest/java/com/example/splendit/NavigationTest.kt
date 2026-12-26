@@ -5,7 +5,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -14,8 +16,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.splendit.ui.group.BALANCE_CARD
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,12 +41,23 @@ class NavigationTest {
     }
 
     @Test
-    fun homeListsGroupsAndOpensChat() {
+    fun homeListsGroups_andAGroupOpensOnMyBalanceAndItsTransactions() {
         scrollTo("Roskilde 2026")
         compose.onNodeWithText("Roskilde 2026").assertIsDisplayed().performClick()
-        scrollTo("Tent is packed. Who is on groceries?")
-        compose.onNodeWithText("Tent is packed. Who is on groceries?").assertIsDisplayed()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(BALANCE_CARD).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // FR-04-B: my balance first, then the transactions, newest first.
+        compose.onNodeWithTag(BALANCE_CARD).assertIsDisplayed()
+        compose.onNodeWithText("−210 kr").assertIsDisplayed()
         compose.onNodeWithText("You owe Mads 210 kr").assertIsDisplayed()
+        val settlement = compose.onNodeWithText("Sofie paid Mads").fetchSemanticsNode()
+        val bill = compose.onNodeWithText("Groceries — Netto").fetchSemanticsNode()
+        assertTrue(
+            "Sofie's payment came after the bill, so it is listed above it",
+            settlement.positionInRoot.y < bill.positionInRoot.y
+        )
     }
 
     @Test

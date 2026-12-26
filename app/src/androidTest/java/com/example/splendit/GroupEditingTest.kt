@@ -59,7 +59,7 @@ class GroupEditingTest {
     }
 
     @Test
-    fun theAdminRenamesTheGroup_andTheChatSaysSo() {
+    fun theAdminRenamesTheGroup_andTheGroupShowsTheNewName() {
         openGroup("Kitchen K4")
 
         compose.onNodeWithTag(GROUP_INFO).performClick()
@@ -67,7 +67,7 @@ class GroupEditingTest {
         compose.onNodeWithTag(GROUP_NAME_FIELD).performTextReplacement("Kitchen K5")
         compose.onNodeWithText("Save").performClick()
 
-        waitFor("You renamed the group to “Kitchen K5”")
+        waitFor("Kitchen K5")
         compose.onNodeWithText("Kitchen K5").assertIsDisplayed()
     }
 

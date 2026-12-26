@@ -120,8 +120,6 @@ class OfflineGroupRepository(
     private val _profile = MutableStateFlow(Profile())
     override val profile: StateFlow<Profile> = _profile.asStateFlow()
 
-    override val supportsPhotos: Boolean = false
-
     override val me: String get() = synchronized(lock) { state.userId }
 
     /** Lives as long as the current session; logout cancels what runs here. */
@@ -320,7 +318,7 @@ class OfflineGroupRepository(
             is ReminderRecord -> record.from
             is ProfileChangeRecord -> record.user
         }
-        if (author == me) return
+        if (author == me || record is MessageRecord) return
         val groupId = groupOf(record) ?: return
         mutate { s -> s.copy(unread = s.unread + (groupId to (s.unread[groupId] ?: 0) + 1)) }
         val groupName = names[groupId] ?: group(groupId)?.name ?: return
@@ -538,13 +536,6 @@ class OfflineGroupRepository(
         write(record, "Your profile")
     }
 
-    override fun sendText(groupId: String, text: String) {
-        val record = MessageRecord(RecordJson.newId(), groupId, me, text.trim(), clock())
-        write(record, "“${record.text.take(40)}”")
-    }
-
-    override fun sendImage(groupId: String, uri: String) = Unit
-
     override fun postExpense(
         groupId: String,
         title: String,
@@ -707,14 +698,16 @@ class OfflineGroupRepository(
         val users = profiled(s)
         fun name(id: String) = users[id]?.name?.trim().orEmpty().ifEmpty { "Someone" }
         fun who(id: String) = if (id == me) "You" else name(id).substringBefore(' ')
-        fun whom(id: String) = if (id == me) "you" else name(id).substringBefore(' ')
 
         val groups = all.filterIsInstance<GroupRecord>()
             .map { pendingEdits[it.id].orEmpty().fold(it, ::edited) }
             // A copy that no longer lists me (I was just removed) is not mine to show.
             .filter { me in it.members }
         return groups.map { g ->
-            val timeline = items[g.id].orEmpty().sortedBy { it.created }
+            // Chat was dropped from the spec: old messages neither show nor count as activity.
+            val timeline = items[g.id].orEmpty()
+                .filter { it !is MessageRecord }
+                .sortedBy { it.created }
             val messages = buildList {
                 add(Message.System("${g.id}-created", "${who(g.admin)} created the group"))
                 if (g.description.isNotBlank()) {
@@ -727,30 +720,33 @@ class OfflineGroupRepository(
                         )
 
                         is PaymentRecord -> add(
-                            Message.System(
+                            Message.Payment(
+                                id = r.id,
+                                from = r.from,
+                                to = r.to,
+                                amount = r.amountOre / 100.0,
+                                expenseId = r.expense,
+                                timestamp = r.created,
+                                sync = statusOf(r)
+                            )
+                        )
+
+                        is GroupChangeRecord -> add(
+                            Message.Change(r.id, r.by, changeText(r, me), r.created, statusOf(r))
+                        )
+
+                        is ReminderRecord -> add(
+                            Message.Reminder(
                                 r.id,
-                                "${who(r.from)} paid ${whom(r.to)} ${format(r.amountOre / 100.0)}",
+                                r.from,
+                                r.to,
+                                r.amountOre / 100.0,
+                                r.created,
                                 statusOf(r)
                             )
                         )
 
-                        is MessageRecord -> add(Message.Text(r.id, r.from, r.text, statusOf(r)))
-
-                        is GroupChangeRecord -> add(
-                            Message.System(r.id, changeText(r, me), statusOf(r))
-                        )
-
-                        is ReminderRecord -> {
-                            val amount = format(r.amountOre / 100.0)
-                            val text = if (r.from == me) {
-                                "You reminded ${whom(r.to)} to pay you $amount"
-                            } else {
-                                "${who(r.from)} reminded ${whom(r.to)} to pay $amount"
-                            }
-                            add(Message.System(r.id, text, statusOf(r)))
-                        }
-
-                        is GroupRecord, is ProfileChangeRecord -> Unit
+                        is MessageRecord, is GroupRecord, is ProfileChangeRecord -> Unit
                     }
                 }
             }

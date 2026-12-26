@@ -10,8 +10,8 @@ import com.example.splendit.data.SyncState
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SyncStatus
-import com.example.splendit.ui.group.ChatItem
 import com.example.splendit.ui.group.GroupViewModel
+import com.example.splendit.ui.group.TransactionItem
 import com.example.splendit.ui.home.HomeViewModel
 import com.example.splendit.ui.navigation.Routes
 import java.util.Calendar
@@ -48,10 +48,13 @@ class SyncStatusViewModelTest {
         g.copy(
             messages = listOf(
                 expense("e-pending", ME, SyncStatus.PENDING),
-                Message.Text("t-failed", ME, "On my way", SyncStatus.FAILED),
-                Message.Text("t-mine", ME, "Done", SyncStatus.SYNCED),
-                Message.Text("t-theirs", "mads", "Thanks"),
-                Message.System("p-pending", "You paid Mads 210 kr", SyncStatus.PENDING)
+                expense("e-failed", ME, SyncStatus.FAILED),
+                expense("e-mine", ME, SyncStatus.SYNCED),
+                expense("e-theirs", "mads", SyncStatus.SYNCED),
+                Message.Payment("p-pending", ME, "mads", 210.0, "e-theirs", 2, SyncStatus.PENDING),
+                Message.Change("c-failed", ME, "You renamed the group", 3, SyncStatus.FAILED),
+                Message.Change("c-done", ME, "You changed the description", 4),
+                Message.Reminder("r-pending", ME, "mads", 420.0, 5, SyncStatus.PENDING)
             ),
             sync = SyncStatus.PENDING
         )
@@ -71,23 +74,33 @@ class SyncStatusViewModelTest {
         GroupViewModel(repo, SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g1")))
 
     @Test
-    fun myItemsShowTheirStatus_othersShowNone() = runTest {
-        val items = groupVm().uiState.value.items.associateBy { it.id }
+    fun myTransactionsShowTheirStatus_othersShowNone() = runTest {
+        val items = groupVm().uiState.value.transactions.associateBy { it.id }
 
         assertEquals(SyncStatus.PENDING, items.getValue("e-pending").sync)
-        assertEquals(SyncStatus.FAILED, items.getValue("t-failed").sync)
-        assertEquals(SyncStatus.SYNCED, items.getValue("t-mine").sync)
-        assertNull(items.getValue("t-theirs").sync)
+        assertEquals(SyncStatus.FAILED, items.getValue("e-failed").sync)
+        assertEquals(SyncStatus.SYNCED, items.getValue("e-mine").sync)
+        assertNull(items.getValue("e-theirs").sync)
         assertEquals(SyncStatus.PENDING, items.getValue("p-pending").sync)
-        val bill = items.getValue("e-pending") as ChatItem.Bill
+        val bill = items.getValue("e-pending") as TransactionItem.Bill
         assertEquals("0 of 1 paid · 420 kr owed to you", bill.status)
     }
 
     @Test
-    fun retryIsPassedToTheRepository() = runTest {
-        groupVm().retry("t-failed")
+    fun myUnsentEditsAndReminders_showTheirStatusAboveTheList_untilTheServerHasThem() = runTest {
+        val notes = groupVm().uiState.value.notes
 
-        assertEquals(listOf("t-failed"), retried)
+        assertEquals(listOf("c-failed", "r-pending"), notes.map { it.id })
+        assertEquals(SyncStatus.FAILED, notes[0].sync)
+        assertEquals("You reminded Mads to pay 420 kr", notes[1].text)
+        assertEquals(SyncStatus.PENDING, notes[1].sync)
+    }
+
+    @Test
+    fun retryIsPassedToTheRepository() = runTest {
+        groupVm().retry("e-failed")
+
+        assertEquals(listOf("e-failed"), retried)
     }
 
     @Test

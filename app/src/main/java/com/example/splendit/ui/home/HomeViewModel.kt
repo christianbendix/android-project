@@ -199,14 +199,17 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
         )
     }
 
+    /** The latest transaction, else the latest line of history. */
     private fun preview(g: Group): String {
         val me = repository.me
-        val m = g.messages.lastOrNull { it !is Message.System } ?: g.messages.lastOrNull()
         fun who(from: String) = if (from == me) "You" else repository.person(from).shortName
+        val m = g.messages.lastOrNull { it is Message.Expense || it is Message.Payment }
+            ?: g.messages.lastOrNull()
         return when (m) {
-            is Message.Text -> "${who(m.from)}: ${m.text}"
-            is Message.Image -> "${who(m.from)} sent a photo"
             is Message.Expense -> "${who(m.from)}: ${m.title} · ${repository.format(m.total)}"
+            is Message.Payment -> "${who(m.from)} paid ${repository.format(m.amount)}"
+            is Message.Change -> m.text
+            is Message.Reminder -> "${who(m.from)} sent a reminder"
             is Message.System -> m.text
             null -> ""
         }
