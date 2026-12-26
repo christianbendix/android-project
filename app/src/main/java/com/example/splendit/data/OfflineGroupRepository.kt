@@ -362,16 +362,8 @@ class OfflineGroupRepository(
                 }
             }
 
-            is PaymentRecord -> if (record.to == me) {
-                GroupEvent.PaymentReceived(
-                    groupId,
-                    groupName,
-                    person(author).shortName,
-                    format(record.amountOre / 100.0)
-                )
-            } else {
-                null
-            }
+            // Not news (FR-05): the payment shows in the group and on Activity.
+            is PaymentRecord -> null
 
             is MessageRecord -> null
 
@@ -382,7 +374,8 @@ class OfflineGroupRepository(
                 record.kind == GroupChangeRecord.KIND_REMOVE && record.member == me ->
                     GroupEvent.RemovedFromGroup(groupId, groupName, person(author).shortName)
 
-                else -> GroupEvent.GroupChanged(groupId, groupName, changeText(record, me))
+                // Other edits are not news (FR-05): they show in the group and on Activity.
+                else -> null
             }
 
             is ReminderRecord -> if (record.to == me) {

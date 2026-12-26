@@ -16,21 +16,24 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
-/** Which notifications the user wants. Kept on the phone: it is a setting of this device. */
+/**
+ * Which notifications the user wants (FR-01-C): exactly these four types. Kept on the phone: it
+ * is a setting of this device.
+ */
 data class NotificationSettings(
-    val expenses: Boolean = true,
-    val payments: Boolean = true,
-    val groups: Boolean = true,
-    val reminders: Boolean = true
+    val newExpense: Boolean = true,
+    val expenseChanged: Boolean = true,
+    val reminders: Boolean = true,
+    val wheel: Boolean = true
 ) {
     fun allows(event: GroupEvent): Boolean = when (event) {
-        is GroupEvent.NewExpense,
-        is GroupEvent.ExpenseChanged -> expenses
-        is GroupEvent.PaymentReceived -> payments
-        is GroupEvent.AddedToGroup,
-        is GroupEvent.GroupChanged,
-        is GroupEvent.RemovedFromGroup -> groups
+        is GroupEvent.NewExpense -> newExpense
+        is GroupEvent.ExpenseChanged -> expenseChanged
         is GroupEvent.Reminder -> reminders
+        is GroupEvent.WheelResult -> wheel
+        // FR-05 always tells me when I join or leave a group; there is no switch for it.
+        is GroupEvent.AddedToGroup,
+        is GroupEvent.RemovedFromGroup -> true
     }
 }
 
@@ -56,36 +59,31 @@ class DataStoreNotificationSettings(private val dataStore: DataStore<Preferences
 
     override val settings: Flow<NotificationSettings> = dataStore.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { prefs ->
-            NotificationSettings(
-                expenses = prefs[EXPENSES] ?: true,
-                payments = prefs[PAYMENTS] ?: true,
-                groups = prefs[GROUPS] ?: true,
-                reminders = prefs[REMINDERS] ?: true
-            )
-        }
+        .map(::read)
         .distinctUntilChanged()
 
     override suspend fun update(transform: (NotificationSettings) -> NotificationSettings) {
         dataStore.edit { prefs ->
-            val current = NotificationSettings(
-                expenses = prefs[EXPENSES] ?: true,
-                payments = prefs[PAYMENTS] ?: true,
-                groups = prefs[GROUPS] ?: true,
-                reminders = prefs[REMINDERS] ?: true
-            )
-            val next = transform(current)
-            prefs[EXPENSES] = next.expenses
-            prefs[PAYMENTS] = next.payments
-            prefs[GROUPS] = next.groups
+            val next = transform(read(prefs))
+            prefs[NEW_EXPENSE] = next.newExpense
+            prefs[EXPENSE_CHANGED] = next.expenseChanged
             prefs[REMINDERS] = next.reminders
+            prefs[WHEEL] = next.wheel
         }
     }
 
+    private fun read(prefs: Preferences) = NotificationSettings(
+        newExpense = prefs[NEW_EXPENSE] ?: true,
+        expenseChanged = prefs[EXPENSE_CHANGED] ?: true,
+        reminders = prefs[REMINDERS] ?: true,
+        wheel = prefs[WHEEL] ?: true
+    )
+
     private companion object {
-        val EXPENSES = booleanPreferencesKey("notify_expenses")
-        val PAYMENTS = booleanPreferencesKey("notify_payments")
-        val GROUPS = booleanPreferencesKey("notify_groups")
+        // The key from before the four types: someone who turned new expenses off keeps that.
+        val NEW_EXPENSE = booleanPreferencesKey("notify_expenses")
+        val EXPENSE_CHANGED = booleanPreferencesKey("notify_expense_changed")
         val REMINDERS = booleanPreferencesKey("notify_reminders")
+        val WHEEL = booleanPreferencesKey("notify_wheel")
     }
 }

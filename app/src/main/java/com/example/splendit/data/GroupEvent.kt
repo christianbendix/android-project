@@ -1,6 +1,9 @@
 package com.example.splendit.data
 
-/** Something another member did that the signed-in user should hear about. */
+/**
+ * Something another member did that the signed-in user should hear about (FR-05). Payments and
+ * group edits are not news: they show in the group and on Activity, not as a notification.
+ */
 sealed interface GroupEvent {
     val groupId: String
     val groupName: String
@@ -20,21 +23,6 @@ sealed interface GroupEvent {
         val myShare: String
     ) : GroupEvent
 
-    data class PaymentReceived(
-        override val groupId: String,
-        override val groupName: String,
-        val from: String,
-        val amount: String
-    ) : GroupEvent
-
-    /** The admin renamed the group, changed its description, or added or removed someone. */
-    data class GroupChanged(
-        override val groupId: String,
-        override val groupName: String,
-        /** e.g. "Sofie added Mads". */
-        val text: String
-    ) : GroupEvent
-
     data class RemovedFromGroup(
         override val groupId: String,
         override val groupName: String,
@@ -48,6 +36,16 @@ sealed interface GroupEvent {
         val by: String,
         val title: String,
         val deleted: Boolean
+    ) : GroupEvent
+
+    /** FR-07: the wheel picked who pays a spin I'm on. */
+    data class WheelResult(
+        override val groupId: String,
+        override val groupName: String,
+        /** "You", or the payer's first name. */
+        val payer: String,
+        val title: String,
+        val amount: String
     ) : GroupEvent
 
     /** Someone asked me to pay what I owe them. */
