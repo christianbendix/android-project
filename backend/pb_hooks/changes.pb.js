@@ -7,6 +7,14 @@
 // request changes nothing, and a resend of a saved record fails on its id before it is applied
 // twice. Handlers run in isolated contexts, so each one is self-contained.
 
+// FR-02: a new group needs a name of at most 40 characters, the same rule as the app's GroupName.
+onRecordCreateRequest((e) => {
+  const problem = require(`${__hooks}/rules.js`).groupNameProblem(e.record.getString("name"))
+  if (problem) throw new BadRequestError(problem)
+  e.record.set("name", e.record.getString("name").trim())
+  e.next()
+}, "groups")
+
 onRecordCreateRequest((e) => {
   const change = e.record
   const kind = change.getString("kind")
@@ -19,11 +27,9 @@ onRecordCreateRequest((e) => {
   } catch (err) {
     throw new BadRequestError("No such group.")
   }
-  if (kind === "name" && !text) {
-    throw new BadRequestError("A group needs a name.")
-  }
-  if (kind === "name" && text.length > 100) {
-    throw new BadRequestError("Group names are at most 100 characters.")
+  if (kind === "name") {
+    const problem = require(`${__hooks}/rules.js`).groupNameProblem(text)
+    if (problem) throw new BadRequestError(problem)
   }
   if ((kind === "add" || kind === "remove") && !member) {
     throw new BadRequestError("Say who to add or remove.")

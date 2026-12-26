@@ -105,4 +105,19 @@ class EditGroupViewModelTest {
         assertEquals("", vm.uiState.value.lookup)
         assertTrue("clara" in vm.uiState.value.members.map { it.id })
     }
+
+    @Test
+    fun aNameOver40Characters_cantBeSaved() = runTest {
+        val vm = open("g2")
+
+        vm.onNameChange("K".repeat(41))
+        assertTrue(vm.uiState.value.nameTooLong)
+        assertFalse(vm.uiState.value.canSave)
+        assertFalse(vm.save())
+        assertEquals("Kitchen K4", repo.group("g2")!!.name)
+
+        vm.onNameChange("K".repeat(40))
+        assertTrue(vm.save())
+        assertEquals("K".repeat(40), repo.group("g2")!!.name)
+    }
 }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,7 +56,7 @@ class CreateGroupViewModelTest {
     }
 
     @Test
-    fun createPassesNameDescriptionAndMembers_withTheJackpotOffByDefault() = runTest {
+    fun createPassesNameDescriptionAndMembers() = runTest {
         vm.onNameChange("Roskilde 2027")
         vm.onDescriptionChange("Tent and food")
         vm.toggleFriend("sofie")
@@ -104,5 +105,20 @@ class CreateGroupViewModelTest {
         assertEquals(listOf(ME, "mads"), g.members)
         assertEquals("", vm.uiState.value.name)
         assertEquals(emptyList<String>(), vm.uiState.value.selected)
+    }
+
+    @Test
+    fun aNameOver40Characters_cantBeCreated_andSaysWhy() = runTest {
+        vm.toggleFriend("mads")
+        vm.onNameChange("x".repeat(41))
+
+        assertTrue(vm.uiState.value.nameTooLong)
+        assertEquals("41/40", vm.uiState.value.nameCounter)
+        assertFalse(vm.uiState.value.canCreate)
+        assertNull(vm.create())
+
+        vm.onNameChange("x".repeat(40))
+        assertFalse(vm.uiState.value.nameTooLong)
+        assertNotNull(vm.create())
     }
 }
