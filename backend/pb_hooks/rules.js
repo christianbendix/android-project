@@ -64,7 +64,42 @@ function reminderProblem(lastMs, nowMs) {
   return "You already reminded them in the last 24 hours."
 }
 
+/**
+ * FR-02-C. [member]'s balance in a group in whole øre, as Ledger.balanceOre works it out in the
+ * app: what others still owe them on expenses they paid, minus what they still owe. A share is
+ * settled once its participant has paid that expense. [expenses]: { id, payer, amountOre,
+ * participants, shares (øre per participant, or null/{} for an equal split) }, deleted ones left
+ * out. [payments]: { expense, from }.
+ */
+function balanceOre(member, expenses, payments) {
+  const paid = new Set(payments.map((p) => `${p.expense}/${p.from}`))
+  const share = (e, id) => {
+    const s = e.shares && Object.keys(e.shares).length > 0 ? e.shares : null
+    return s ? s[id] || 0 : e.amountOre / e.participants.length
+  }
+  let total = 0
+  for (const e of expenses) {
+    const unpaid = (id) => !paid.has(`${e.id}/${id}`)
+    if (e.payer === member) {
+      for (const p of e.participants) if (p !== member && unpaid(p)) total += share(e, p)
+    } else if (e.participants.includes(member) && unpaid(member)) {
+      total -= share(e, member)
+    }
+  }
+  return Math.round(total)
+}
+
+function removeMemberProblem(member, expenses, payments) {
+  const ore = balanceOre(member, expenses, payments)
+  if (ore === 0) return null
+  return ore < 0
+    ? "They still owe money in this group. Settle up before removing them."
+    : "They are still owed money in this group. Settle up before removing them."
+}
+
 module.exports = {
+  balanceOre,
+  removeMemberProblem,
   GROUP_NAME_MAX,
   groupNameProblem,
   expenseChangeProblem,

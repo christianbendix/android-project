@@ -96,13 +96,24 @@ def edits_and_reminders(admin_pb):
     assert change(m, mads, "cadd1", "add", "Clara Juul", clara) == 200
     assert clara in group()["members"]
     assert "Roskilde 2027" in group_names(login("clara@example.com"))
+    # FR-02-C: Freja still owes Emil 290 kr for the bus, so she can't be removed yet.
+    assert change(m, mads, "cremove0", "remove", "Freja Dahl", freja) == 400
+    assert freja in group()["members"]
+    f = login("freja@example.com")
+    assert post(f, "payments", {
+        "id": pid("pbusfreja"), "group": roskilde, "expense": pid("eroskilde2"),
+        "from": freja, "to": pid("emil"), "amount_ore": 29000,
+    }) == 200
     assert change(m, mads, "cremove1", "remove", "Freja Dahl", freja) == 200
     assert freja not in group()["members"]
-    f = login("freja@example.com")
     assert "Roskilde 2027" not in group_names(f)
+    status, body = f.request(
+        "GET", f"/api/collections/expenses/records?filter=group%3D%27{roskilde}%27"
+    )
+    assert status == 200 and body["totalItems"] == 0, "a removed member loses access"
     status, _ = f.request("GET", f"/api/collections/group_changes/records/{pid('cremove1')}")
     assert status == 200, "the person removed can read the change that removed them"
-    print("OK: the admin renames the group and adds and removes members.")
+    print("OK: the admin renames the group and adds and removes members, only at 0 øre.")
 
     # A resend of a saved change fails on its id and is not applied again.
     assert change(m, mads, "cadd1", "add", "Clara Juul", clara) == 400
