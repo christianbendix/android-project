@@ -9,6 +9,7 @@ import com.example.splendit.R
 import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.UserLookup
 import com.example.splendit.data.model.Person
+import com.example.splendit.domain.GroupName
 import com.example.splendit.domain.Phone
 import com.example.splendit.ui.groupRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,11 @@ data class CreateGroupUiState(
     val known: List<String> = emptyList(),
     val found: List<String> = emptyList()
 ) {
-    val canCreate: Boolean get() = name.isNotBlank() && selected.isNotEmpty()
+    val canCreate: Boolean get() = GroupName.problem(name) == null && selected.isNotEmpty()
+
+    /** Shown under the name field once the name is too long; an empty name just disables Create. */
+    val nameTooLong: Boolean get() = GroupName.problem(name) == GroupName.Problem.TOO_LONG
+    val nameCounter: String get() = GroupName.counter(name)
     val canLookup: Boolean get() = lookup.isNotBlank() && !lookupBusy
 
     val friends: List<FriendItem>

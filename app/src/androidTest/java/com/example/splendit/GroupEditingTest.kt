@@ -2,6 +2,7 @@ package com.example.splendit
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -94,5 +95,18 @@ class GroupEditingTest {
 
         waitFor("Test Person")
         compose.onNodeWithText("+4512345678").assertIsDisplayed()
+    }
+
+    @Test
+    fun aGroupNameOver40Characters_isRefusedWithAReason() {
+        openGroup("Kitchen K4")
+
+        compose.onNodeWithTag(GROUP_INFO).performClick()
+        waitFor("Edit group")
+        compose.onNodeWithTag(GROUP_NAME_FIELD).performTextReplacement("K".repeat(41))
+
+        compose.onNodeWithText("A group name can be at most 40 characters").assertIsDisplayed()
+        compose.onNodeWithText("41/40").assertIsDisplayed()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -47,6 +48,7 @@ import com.example.splendit.R
 import com.example.splendit.ui.components.AccentOutlineButton
 import com.example.splendit.ui.components.Avatar
 import com.example.splendit.ui.components.CheckCircle
+import com.example.splendit.ui.components.NameHint
 import com.example.splendit.ui.components.PrimaryButton
 import com.example.splendit.ui.components.ScreenHeader
 import com.example.splendit.ui.components.SegmentedPills
@@ -96,8 +98,13 @@ fun CreateGroupScreen(
                         value = state.name,
                         onValueChange = viewModel::onNameChange,
                         placeholder = "e.g. Roskilde 2027",
-                        modifier = Modifier.fillMaxWidth().padding(top = 5.dp)
+                        isError = state.nameTooLong,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 5.dp)
+                            .testTag(CREATE_NAME_FIELD)
                     )
+                    NameHint(state.nameTooLong, state.nameCounter)
                 }
             }
             Column {
@@ -370,3 +377,6 @@ private fun BottomBar(
         )
     }
 }
+
+/** For UI tests. */
+const val CREATE_NAME_FIELD = "create_group_name"

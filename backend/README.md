@@ -8,6 +8,7 @@ server needs beyond a stock PocketBase lives here, so it can be rebuilt from the
 | `pb_migrations/` | Schema and access rules: `phone` on `users`, plus `groups`, `expenses`, `payments`, `messages`, and the edit records `group_changes`, `reminders`, `profile_changes`. Amounts are whole øre. |
 | `pb_hooks/lookup.pb.js` | `GET /api/splendit/lookup?q=` finds one user by exact phone or email, for adding members. |
 | `pb_hooks/changes.pb.js` | Applies the edit records: a group change edits the group, a profile change edits your user. |
+| `pb_hooks/rules.js` | Rules shared by the hooks, free of PocketBase APIs (e.g. group names: required, at most 40 characters). `node backend/scripts/test_rules.mjs` tests them. |
 | `scripts/seed_demo.py` | Demo users 2 and 3, five more people, and four groups with history. See [`DEMO.md`](../DEMO.md). |
 
 Needs PocketBase **v0.23 or newer** (the JS migration and hook APIs changed in v0.23).
@@ -42,6 +43,7 @@ location /api/realtime {
 
 ## Checking a fresh server
 
+`node backend/scripts/test_rules.mjs` tests the hooks' rules without a server.
 `python3 backend/scripts/check_fresh_server.py` builds a throwaway server from this folder, seeds
 it, and checks who can see whom, and that group edits, reminders and profile edits are applied
 and refused as they should be. Run it after changing a migration or a hook.
@@ -65,6 +67,8 @@ A resend of a saved edit fails on its id before it is applied, so nothing is app
   exact phone or email through the lookup route, which never lists users.
 - Only members read a group and its expenses, payments and messages.
 - Only the admin edits or deletes a group, and can't hand the admin role away or be removed.
+- A group's name is required and at most 40 characters, when it is created and when it is
+  renamed (FR-02; the app's `GroupName` has the same rule).
 - Expenses and messages are posted as yourself, by a member.
 - A payment is from yourself, to the expense's payer, once per expense.
 - A reminder is from yourself, to another member of the group.
