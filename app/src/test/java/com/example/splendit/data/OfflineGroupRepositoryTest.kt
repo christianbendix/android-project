@@ -425,6 +425,27 @@ class OfflineGroupRepositoryTest {
     }
 
     @Test
+    fun aWriteSentWhileAReloadIsInFlight_staysSynced() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        scheduler.online = false
+        repo.postNote("Groceries")
+        runCurrent()
+        assertEquals(SyncStatus.PENDING, repo.text().sync)
+
+        // Reconnecting loads twice (the retry, then on Connected). The last snapshot is taken,
+        // then the write goes out before that reload is saved, and its realtime echo is lost.
+        remote.echo = false
+        remote.afterSnapshot = { remote.afterSnapshot = { scheduler.syncer.drain() } }
+        remote.disconnect()
+        advanceTimeBy(1_001)
+
+        assertEquals(1, remote.records.values.count { it is ExpenseRecord })
+        val shown = repo.g1().messages.filterIsInstance<Message.Expense>().singleOrNull()
+        assertEquals("still shown, as sent", SyncStatus.SYNCED, shown?.sync)
+    }
+
+    @Test
     fun offlineAtLogin_keepsRetryingUntilTheServerAnswers() = runTest {
         remote.storeQuietly(trip)
         remote.offline = true

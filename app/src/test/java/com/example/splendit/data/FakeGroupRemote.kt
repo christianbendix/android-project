@@ -49,12 +49,18 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
     /** If set, only creates of records with these ids are refused with [rejectWith]. */
     var rejectOnly: Set<String>? = null
 
+    /** Set false to lose the realtime echo of what is stored, as on a stream that is reconnecting. */
+    var echo = true
+
+    /** Runs after the next snapshot is taken, before it is returned: a write landing meanwhile. */
+    var afterSnapshot: (suspend () -> Unit)? = null
+
     private var live = Channel<RemoteChange>(Channel.UNLIMITED)
 
     override suspend fun fetchAll(): Snapshot {
         if (offline) throw IOException("offline")
         val all = records.values.toList()
-        return Snapshot(
+        val snapshot = Snapshot(
             groups = all.filterIsInstance<GroupRecord>(),
             expenses = all.filterIsInstance<ExpenseRecord>(),
             payments = all.filterIsInstance<PaymentRecord>(),
@@ -69,6 +75,11 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             spinResponses = all.filterIsInstance<SpinResponseRecord>(),
             jackpotReady = all.filterIsInstance<JackpotReadyRecord>()
         )
+        afterSnapshot?.let {
+            afterSnapshot = null
+            it()
+        }
+        return snapshot
     }
 
     override suspend fun fetchUsers(ids: Collection<String>): List<UserRecord> {
@@ -220,7 +231,7 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             incoming
         }
         records[record.id] = record
-        live.trySend(RemoteChange.Upsert(record))
+        if (echo) live.trySend(RemoteChange.Upsert(record))
         when (record) {
             is GroupChangeRecord -> apply(record)
             is ExpenseChangeRecord -> apply(record)

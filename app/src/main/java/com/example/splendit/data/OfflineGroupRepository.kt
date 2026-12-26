@@ -257,6 +257,8 @@ class OfflineGroupRepository(
     }
 
     private suspend fun reload(owner: String) {
+        // My writes still queued before the fetch: one sent while it runs isn't in the snapshot.
+        val queued = outbox.observe(owner).first()
         val snapshot = remote.fetchAll()
         val before = cache.keys(owner).toSet()
         // From the database, not [state]: that may not have caught up with the last reload.
@@ -274,6 +276,14 @@ class OfflineGroupRepository(
             snapshot.users.map { it.cached(owner) },
             clock()
         )
+        // A write confirmed meanwhile was dropped from the cache by replaceAll, and left the
+        // outbox: put it back, or it vanishes until the next reload (if its echo is missed).
+        val stillQueued = outbox.observe(owner).first().map { it.id }.toSet()
+        val loaded = snapshot.records.map { it.key }.toSet()
+        queued.filter { it.id !in stillQueued }
+            .mapNotNull { entry -> RecordJson.stored(entry.json)?.let { it.key to entry.json } }
+            .filter { (key, _) -> key !in loaded }
+            .forEach { (key, json) -> cache.upsertRecord(CachedRecord(owner, key, json)) }
         mutate { s -> s.copy(users = s.users + snapshot.users.associateBy { it.id }) }
         // Changes made while we were disconnected (or closed) still deserve a notification.
         if (loadedBefore) {
