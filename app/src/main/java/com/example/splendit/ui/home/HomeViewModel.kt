@@ -81,7 +81,8 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
 
     val uiState: StateFlow<HomeUiState> =
         combine(
-            repository.groups,
+            // The profile only for the greeting: an edited name shows at once.
+            combine(repository.groups, repository.profile) { g, _ -> g },
             query,
             filter,
             authRepository.session,
@@ -180,8 +181,11 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
             }
 
         return HomeUiState(
-            userName = session?.displayName.orEmpty(),
-            userInitials = session?.initials.orEmpty(),
+            userName = repository.profile.value.name.trim()
+                .ifEmpty { session?.displayName.orEmpty() },
+            userInitials = repository.profile.value.name.takeIf { it.isNotBlank() }
+                ?.let(Ledger::initials)
+                ?: session?.initials.orEmpty(),
             netLabel = fmt(net),
             netOwed = if (abs(net) < 1) 0 else net.compareTo(0.0),
             owedLabel = fmt(owed),

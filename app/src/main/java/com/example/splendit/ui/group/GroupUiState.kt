@@ -89,6 +89,8 @@ data class ExpenseSheetUiState(
     val currencyLabel: String,
     val amountHint: String,
     val chips: List<ParticipantChip>,
+    /** "Who paid?" for an already paid bill; empty when a game picks the payer. */
+    val payerChips: List<ParticipantChip> = emptyList(),
     val allLabel: String,
     val splitRows: List<SplitRow>,
     val unitLabel: String,
@@ -126,8 +128,10 @@ data class GameUiState(
     val subtitle: String,
     val billTitle: String,
     val total: String,
-    /** What the others send me in all; only shown for an even split, where I paid. */
+    /** What the others send the payer in all; only shown for an already paid bill. */
     val getBack: String,
+    /** "You get back" or "Mads gets back". */
+    val getBackLabel: String = "",
     val participants: List<String>,
     val wheelLabels: List<String>,
     val rotation: Float,
@@ -139,8 +143,31 @@ data class GameUiState(
     val owes: List<OweLine>
 )
 
+/** One member's net position in the group. */
+data class BalanceRow(
+    val id: String,
+    val initials: String,
+    val name: String,
+    /** "is owed 420 kr", "owes 210 kr", "is settled up". */
+    val line: String,
+    val tone: BalanceTone
+)
+
+/** "Mads owes you 210 kr". [remindLabel] is set when I can remind them; [canRemind] if not just done. */
+data class DebtRow(
+    val from: String,
+    val to: String,
+    val line: String,
+    val remindLabel: String?,
+    val canRemind: Boolean
+)
+
+data class BalancesUiState(val rows: List<BalanceRow>, val debts: List<DebtRow>)
+
 data class GroupUiState(
     val found: Boolean = false,
+    /** Only the admin can edit the group; the others can view its members. */
+    val isAdmin: Boolean = false,
     /** "Offline · last synced 14:05", or null when online. */
     val offlineBanner: String? = null,
     val name: String = "",
@@ -156,5 +183,6 @@ data class GroupUiState(
     val items: List<ChatItem> = emptyList(),
     val chatText: String = "",
     val sheet: ExpenseSheetUiState? = null,
-    val game: GameUiState? = null
+    val game: GameUiState? = null,
+    val balances: BalancesUiState? = null
 )

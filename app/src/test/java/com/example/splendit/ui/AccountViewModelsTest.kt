@@ -1,11 +1,14 @@
 package com.example.splendit.ui
 
+import com.example.splendit.R
 import com.example.splendit.auth.FakeAuthRepository
 import com.example.splendit.auth.Session
 import com.example.splendit.data.InMemoryGroupRepository
+import com.example.splendit.data.InMemoryNotificationSettingsStore
 import com.example.splendit.ui.home.BalanceKind
 import com.example.splendit.ui.home.HomeFilter
 import com.example.splendit.ui.home.HomeViewModel
+import com.example.splendit.ui.profile.NotificationKind
 import com.example.splendit.ui.profile.ProfileViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,7 +39,8 @@ class AccountViewModelsTest {
     @Test
     fun profileShowsSignedInUser_andLogoutClearsSession() = runTest {
         val auth = FakeAuthRepository(session)
-        val vm = ProfileViewModel(InMemoryGroupRepository(), auth)
+        val vm =
+            ProfileViewModel(InMemoryGroupRepository(), auth, InMemoryNotificationSettingsStore())
         observe(vm.uiState)
 
         with(vm.uiState.value) {
@@ -93,5 +98,67 @@ class AccountViewModelsTest {
 
         assertEquals("jane.doe", noName.displayName)
         assertEquals("J", noName.initials)
+    }
+
+    @Test
+    fun editProfile_checksTheInput_thenSavesForEveryone() = runTest {
+        val repo = InMemoryGroupRepository()
+        val vm =
+            ProfileViewModel(repo, FakeAuthRepository(session), InMemoryNotificationSettingsStore())
+        observe(vm.uiState)
+
+        vm.startEdit()
+        assertEquals("Peter Hansen", vm.uiState.value.editor!!.name)
+
+        vm.onNameChange(" ")
+        vm.saveEdit()
+        assertEquals(R.string.profile_name_required, vm.uiState.value.editor!!.error)
+
+        vm.onNameChange("Peter Jensen")
+        vm.onPhoneChange("12")
+        vm.saveEdit()
+        assertEquals(R.string.profile_phone_invalid, vm.uiState.value.editor!!.error)
+
+        vm.onPhoneChange("12 34 56 78")
+        vm.saveEdit()
+
+        assertNull(vm.uiState.value.editor)
+        assertEquals("Peter Jensen", vm.uiState.value.name)
+        assertEquals("PJ", vm.uiState.value.initials)
+        assertEquals("+4512345678", repo.profile.value.phone)
+        assertEquals("Peter Jensen", repo.person(repo.me).fullName)
+    }
+
+    @Test
+    fun cancelledEdit_changesNothing() = runTest {
+        val repo = InMemoryGroupRepository()
+        val vm =
+            ProfileViewModel(repo, FakeAuthRepository(session), InMemoryNotificationSettingsStore())
+        observe(vm.uiState)
+
+        vm.startEdit()
+        vm.onNameChange("Someone Else")
+        vm.cancelEdit()
+
+        assertNull(vm.uiState.value.editor)
+        assertEquals("Peter Hansen", repo.profile.value.name)
+    }
+
+    @Test
+    fun notificationSwitches_areSaved() = runTest {
+        val store = InMemoryNotificationSettingsStore()
+        val vm = ProfileViewModel(InMemoryGroupRepository(), FakeAuthRepository(session), store)
+        observe(vm.uiState)
+        assertTrue(vm.uiState.value.notifications.reminders)
+
+        vm.setNotification(NotificationKind.REMINDERS, false)
+        vm.setNotification(NotificationKind.EXPENSES, false)
+
+        with(vm.uiState.value.notifications) {
+            assertFalse(reminders)
+            assertFalse(expenses)
+            assertTrue(payments)
+            assertTrue(groups)
+        }
     }
 }

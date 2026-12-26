@@ -55,7 +55,7 @@ recreated) with all their expenses, payments and messages.
 | 1 | Emulator 1 | **Create account**: name, email, phone (🇩🇰 +45 is the default; 8 digits), password. | Signed straight in; empty home screen. |
 | 2 | Emulator 1 | **+** → name *"Friday dinner"*, a description. *Phone or email* tab: add `20000002` and `20000003`. **Create group**. | Sofie and Mads appear as found and selected; the group opens with "You created the group". |
 | 3 | Emulators 2, 3 | — | Notification "*‹you› added you to the group*". Tap it: the app opens in *Friday dinner*. |
-| 4 | Emulator 1 | **Expense** → *Dinner*, 450, everyone in, **I paid — split evenly** → **Send requests** → **Post & send requests**. | The bill appears for everyone at once. |
+| 4 | Emulator 1 | **Expense** → *Dinner*, 450, everyone in, **Already paid — split it** (you are picked as the payer) → **Send requests** → **Post & send requests**. | The bill appears for everyone at once. |
 | 5 | Emulators 2, 3 | — | Notification "*‹you› added Dinner. Your share is 150 kr.*" The group says "You owe ‹you› 150 kr". |
 | 6 | Emulators 2, 3 | **Pay 150 kr** on the bill. | Emulator 1 is notified "*Sofie paid you 150 kr*", then Mads; the feed shows both payments and the balance drops to 0 ("Everyone is settled up"). |
 

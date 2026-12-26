@@ -12,7 +12,7 @@ data class Person(
 enum class PayMethod(val label: String, val description: String) {
     WHEEL("Spin the wheel", "The wheel picks one person to pay it all"),
     CARD("High card", "Everyone draws a card — lowest pays"),
-    EVEN("I paid — split evenly", "Everyone sends you their share")
+    EVEN("Already paid — split it", "Pick who paid; the others send them their share")
 }
 
 enum class SplitMode { EQUAL, PERCENT, AMOUNT }
@@ -95,7 +95,20 @@ data class Group(
     val unread: Int = 0,
     val jackpot: Jackpot? = null,
     val messages: List<Message>,
-    val sync: SyncStatus = SyncStatus.SYNCED
+    val sync: SyncStatus = SyncStatus.SYNCED,
+    /** When I last reminded each member to pay me, in epoch millis. */
+    val reminded: Map<String, Long> = emptyMap()
+)
+
+/**
+ * My name and phone as the other members see them, including a change that hasn't reached the
+ * server yet. [sync] and [changeId] describe that change; [changeId] is what Retry sends again.
+ */
+data class Profile(
+    val name: String = "",
+    val phone: String = "",
+    val sync: SyncStatus = SyncStatus.SYNCED,
+    val changeId: String? = null
 )
 
 data class AppSettings(

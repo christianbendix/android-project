@@ -26,7 +26,32 @@
     <string name="groups">Groups</string>
     <string name="friends">Friends</string>
     <string name="pay_rating">Pay rating</string>
-    <string name="share_profile">Share profile</string>
+    <string name="edit_profile">Edit profile</string>
+    <string name="profile_name">Name</string>
+    <string name="profile_phone">Phone, with country code</string>
+    <string name="profile_name_required">Enter your name.</string>
+    <string name="profile_phone_invalid">Enter a phone number, e.g. +45 12 34 56 78.</string>
+    <string name="profile_saved_offline">Saved on this phone at once and sent to the others when you are online.</string>
+    <string name="save">Save</string>
+    <string name="notify_expenses">New expenses that include me</string>
+    <string name="notify_payments">Someone pays me</string>
+    <string name="notify_groups">Added to a group, or a group changes</string>
+    <string name="notify_reminders">Reminders to pay</string>
+    <string name="edit_group">Edit group</string>
+    <string name="group_info">Group info</string>
+    <string name="no_description">No description</string>
+    <string name="members_count">Members (%1$d)</string>
+    <string name="add_members">Add members</string>
+    <string name="people_you_know">People you know</string>
+    <string name="remove_member">Remove %1$s</string>
+    <string name="only_admin_edits">Only %1$s, the admin, can change the group.</string>
+    <string name="lookup_member">They are in the group already.</string>
+    <string name="see_balances">See everyone\'s balance</string>
+    <string name="balances">Balances</string>
+    <string name="who_owes_whom">Who owes whom</string>
+    <string name="everyone_settled">Everyone is settled up.</string>
+    <string name="close">Close</string>
+    <string name="who_paid">Who paid?</string>
     <string name="add_friend">Add friend</string>
     <string name="log_out">Log out</string>
 
@@ -77,7 +102,6 @@
     <string name="drawing">Drawing…</string>
     <string name="post_and_send">Confirm &amp; send requests</string>
     <string name="nothing_sent_yet">Nothing is sent yet. Is this right?</string>
-    <string name="you_get_back">You get back</string>
     <string name="go_back_and_change">Go back and change</string>
 
     <!-- Jackpot -->
@@ -89,11 +113,13 @@
 
     <!-- Notifications -->
     <string name="channel_groups">Groups</string>
-    <string name="channel_groups_desc">When someone adds you to a group</string>
+    <string name="channel_groups_desc">When someone adds you to a group or changes one you are in</string>
     <string name="channel_expenses">New expenses</string>
     <string name="channel_expenses_desc">When a new expense includes you</string>
     <string name="channel_payments">Payments</string>
     <string name="channel_payments_desc">When someone pays you their share</string>
+    <string name="channel_reminders">Reminders</string>
+    <string name="channel_reminders_desc">When someone reminds you to pay them</string>
     <string name="channel_sync">Sync</string>
     <string name="channel_sync_desc">When something that failed to send gets through later</string>
     <plurals name="synced_after_retry">

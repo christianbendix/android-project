@@ -29,7 +29,8 @@ class GroupNotifier(private val context: Context) {
     ) {
         GROUPS("groups", R.string.channel_groups, R.string.channel_groups_desc),
         EXPENSES("expenses", R.string.channel_expenses, R.string.channel_expenses_desc),
-        PAYMENTS("payments", R.string.channel_payments, R.string.channel_payments_desc)
+        PAYMENTS("payments", R.string.channel_payments, R.string.channel_payments_desc),
+        REMINDERS("reminders", R.string.channel_reminders, R.string.channel_reminders_desc)
     }
 
     fun createChannels() {
@@ -68,6 +69,20 @@ class GroupNotifier(private val context: Context) {
                 Channel.PAYMENTS,
                 event.groupName,
                 "${event.from} paid you ${event.amount}"
+            )
+
+            is GroupEvent.GroupChanged -> Triple(Channel.GROUPS, event.groupName, event.text)
+
+            is GroupEvent.RemovedFromGroup -> Triple(
+                Channel.GROUPS,
+                event.groupName,
+                "${event.by} removed you from the group"
+            )
+
+            is GroupEvent.Reminder -> Triple(
+                Channel.REMINDERS,
+                event.groupName,
+                "${event.from} reminded you to pay ${event.amount}"
             )
         }
         val notification = NotificationCompat.Builder(context, channel.id)

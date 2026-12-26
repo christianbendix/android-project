@@ -268,7 +268,7 @@ private fun ConfirmExpense(game: GameUiState, onPost: () -> Unit, onChange: () -
                 FadeDivider()
                 Row {
                     Text(
-                        stringResource(R.string.you_get_back),
+                        game.getBackLabel,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f)

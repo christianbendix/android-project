@@ -67,6 +67,14 @@ class PocketBaseGroupRemoteTest {
         server.enqueue(page()) // messages
         server.enqueue(
             page(
+                """{"collectionName":"group_changes","id":"c1","group":"g1","by":"u2",
+                "kind":"name","text":"Lisbon","member":"","created":"2026-11-22 10:00:00.000Z"}"""
+            )
+        )
+        server.enqueue(page()) // reminders
+        server.enqueue(page()) // profile changes
+        server.enqueue(
+            page(
                 """{"collectionName":"users","id":"u1","name":"Peter","phone":"+4511111111"}""",
                 """{"collectionName":"users","id":"u2","name":"Sofie","phone":"+4520000002"}"""
             )
@@ -76,11 +84,12 @@ class PocketBaseGroupRemoteTest {
 
         assertEquals(listOf("g1", "g2"), snapshot.groups.map { it.id })
         assertEquals(setOf("Peter", "Sofie"), snapshot.users.map { it.name }.toSet())
+        assertEquals("Lisbon", snapshot.groupChanges.single().text)
         val first = server.takeRequest()
         assertEquals("/api/collections/groups/records", first.requestUrl!!.encodedPath)
         assertEquals("created", first.requestUrl!!.queryParameter("sort"))
         assertEquals("2", server.takeRequest().requestUrl!!.queryParameter("page"))
-        repeat(3) { server.takeRequest() }
+        repeat(6) { server.takeRequest() }
         val users = server.takeRequest().requestUrl!!.queryParameter("filter")!!
         assertTrue(users, "id='u1'" in users && "id='u2'" in users)
     }
@@ -174,6 +183,18 @@ class PocketBaseGroupRemoteTest {
         assertEquals("POST", subscribe.method)
         val body = JSONObject(subscribe.body.readUtf8())
         assertEquals("c1", body.getString("clientId"))
-        assertEquals(4, body.getJSONArray("subscriptions").length())
+        val topics = body.getJSONArray("subscriptions").let { a -> List(a.length(), a::getString) }
+        assertEquals(
+            listOf(
+                "groups",
+                "expenses",
+                "payments",
+                "messages",
+                "group_changes",
+                "reminders",
+                "profile_changes"
+            ),
+            topics
+        )
     }
 }

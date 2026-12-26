@@ -5,8 +5,9 @@ server needs beyond a stock PocketBase lives here, so it can be rebuilt from the
 
 | Path | What it is |
 | --- | --- |
-| `pb_migrations/` | Schema and access rules: `phone` on `users`, plus `groups`, `expenses`, `payments`, `messages`. Amounts are whole øre. |
+| `pb_migrations/` | Schema and access rules: `phone` on `users`, plus `groups`, `expenses`, `payments`, `messages`, and the edit records `group_changes`, `reminders`, `profile_changes`. Amounts are whole øre. |
 | `pb_hooks/lookup.pb.js` | `GET /api/splendit/lookup?q=` finds one user by exact phone or email, for adding members. |
+| `pb_hooks/changes.pb.js` | Applies the edit records: a group change edits the group, a profile change edits your user. |
 | `scripts/seed_demo.py` | Demo users 2 and 3, five more people, and four groups with history. See [`DEMO.md`](../DEMO.md). |
 
 Needs PocketBase **v0.23 or newer** (the JS migration and hook APIs changed in v0.23).
@@ -42,16 +43,32 @@ location /api/realtime {
 ## Checking a fresh server
 
 `python3 backend/scripts/check_fresh_server.py` builds a throwaway server from this folder, seeds
-it, and checks who can see whom. Run it after changing a migration.
+it, and checks who can see whom, and that group edits, reminders and profile edits are applied
+and refused as they should be. Run it after changing a migration or a hook.
+
+## Edits are records
+
+The app only ever creates records: its outbox resends a create until the server has it, and a
+repeated id is a no-op. So an edit is a record too, and `changes.pb.js` applies it after the
+access rule has passed and the record is saved:
+
+- `group_changes`: one admin edit (`name`, `description`, `add` or `remove` a member). It also
+  serves as the group's history. Someone removed can still read the change that removed them.
+- `reminders`: a member asks another member to pay. Only the two of them can read it.
+- `profile_changes`: you change your own name and phone; a phone someone else has is refused.
+
+A resend of a saved edit fails on its id before it is applied, so nothing is applied twice.
 
 ## Access rules in short
 
 - A user sees themselves and the people they share a group with. Anyone else is found only by
   exact phone or email through the lookup route, which never lists users.
 - Only members read a group and its expenses, payments and messages.
-- Only the admin edits or deletes a group, and can't hand the admin role away.
+- Only the admin edits or deletes a group, and can't hand the admin role away or be removed.
 - Expenses and messages are posted as yourself, by a member.
 - A payment is from yourself, to the expense's payer, once per expense.
+- A reminder is from yourself, to another member of the group.
+- You edit only your own profile.
 
 Not yet enforced on the server: that an expense's payer and participants are group members,
 and that the shares add up to the amount. The app guarantees both.

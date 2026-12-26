@@ -50,6 +50,48 @@ class LedgerTest {
     }
 
     @Test
+    fun debtsListWhoOwesWhom_andNetOutBetweenTwoPeople() {
+        val group = seed("g1").copy(
+            members = listOf(ME, "mads", "sofie"),
+            messages = listOf(
+                // Mads paid 300 for the three of us: Sofie and I owe him 100 each.
+                expense().copy(
+                    id = "a",
+                    payer = "mads",
+                    total = 300.0,
+                    participants = listOf(ME, "mads", "sofie")
+                ),
+                // I paid 60 for Mads and me: Mads owes me 30, which comes off what I owe him.
+                expense().copy(id = "b", total = 60.0, participants = listOf(ME, "mads"))
+            )
+        )
+
+        val debts = Ledger.debts(group)
+
+        assertEquals(
+            listOf(Ledger.Debt("sofie", "mads", 100.0), Ledger.Debt(ME, "mads", 70.0)),
+            debts
+        )
+        val balances = Ledger.balances(group)
+        assertEquals(170.0, balances.getValue("mads"), 1e-9)
+        assertEquals(-70.0, balances.getValue(ME), 1e-9)
+        assertEquals(-100.0, balances.getValue("sofie"), 1e-9)
+        assertEquals("balances add up to zero", 0.0, balances.values.sum(), 1e-9)
+    }
+
+    @Test
+    fun paidSharesAreNotDebts_andSettledMembersAreStillListed() {
+        val group = seed("g1").copy(
+            members = listOf(ME, "mads", "sofie", "emil"),
+            messages = listOf(expense().copy(paid = setOf("mads", "sofie")))
+        )
+
+        assertEquals(listOf(Ledger.Debt("emil", ME, 100.0)), Ledger.debts(group))
+        assertEquals(0.0, Ledger.balances(group).getValue("mads"), 1e-9)
+        assertEquals(4, Ledger.balances(group).size)
+    }
+
+    @Test
     fun balanceIsZeroWhenSettled() {
         assertEquals(0.0, Ledger.balance(seed("g4"), ME), 1e-9)
     }
