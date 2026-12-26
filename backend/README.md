@@ -56,7 +56,8 @@ access rule has passed and the record is saved:
 
 - `group_changes`: one admin edit (`name`, `description`, `add` or `remove` a member). It also
   serves as the group's history. Someone removed can still read the change that removed them.
-- `reminders`: a member asks another member to pay. Only the two of them can read it.
+- `reminders`: a member asks another member to pay. Only the two of them can read it. The same
+  member can remind the same debtor in a group once every 24 hours (`reminderProblem`).
 - `profile_changes`: you change your own name and phone; a phone someone else has is refused.
 - `expense_changes`: the creator edits (`edit`, carrying the whole expense as it should be) or
   deletes (`delete`) a split expense, only while nobody has paid a share; a spin can't change.

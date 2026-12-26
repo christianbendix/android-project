@@ -46,3 +46,13 @@ test("expense changes: only a split expense nobody has paid, and a valid edit", 
   assert.match(problem({ shares: { a: 10000, b: 10000 } }), /add up/)
   assert.match(problem({ shares: { a: -1, b: 30001 } }), /0 or more/)
 })
+
+test("reminders: once per debtor every 24 hours", () => {
+  const hour = 60 * 60 * 1000
+  const sent = Date.UTC(2026, 11, 26, 9, 0)
+  assert.equal(rules.REMINDER_WINDOW_MS, 24 * hour)
+  assert.equal(rules.reminderProblem(null, sent), null)
+  assert.match(rules.reminderProblem(sent, sent), /24 hours/)
+  assert.match(rules.reminderProblem(sent, sent + 24 * hour - 1), /24 hours/)
+  assert.equal(rules.reminderProblem(sent, sent + 24 * hour), null)
+})

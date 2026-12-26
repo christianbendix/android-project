@@ -135,6 +135,13 @@ def edits_and_reminders(admin_pb):
     assert post(s, "reminders", {"id": pid("rem4"), **reminder, "from": mads}) in (400, 403)
     print("OK: members remind other members; nobody else and nobody outside the group.")
 
+    # FR-05-B: once per debtor per group every 24 hours, from the same member.
+    assert post(s, "reminders", {"id": pid("rem5"), **reminder}) == 400, "Sofie again, at once"
+    assert post(m, "reminders", {"id": pid("rem6"), **reminder, "from": mads}) == 200, "Mads may"
+    assert post(s, "reminders", {"id": pid("rem7"), **reminder, "to": mads}) == 200, "another debtor"
+    assert post(s, "reminders", {"id": pid("rem1"), **reminder}) == 400, "a resend is refused"
+    print("OK: one reminder per debtor per group every 24 hours, counted per member.")
+
     e = login("emil@example.com")
     profile = {"user": emil, "name": "Emil B. Berg", "phone": "+4520000044"}
     assert post(e, "profile_changes", {"id": pid("pc1"), **profile}) == 200
