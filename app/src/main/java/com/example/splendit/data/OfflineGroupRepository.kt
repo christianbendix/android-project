@@ -12,13 +12,18 @@ import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
+import com.example.splendit.data.model.Profile
 import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.data.remote.ExpenseRecord
+import com.example.splendit.data.remote.GROUPS
+import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
 import com.example.splendit.data.remote.GroupRemote
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
+import com.example.splendit.data.remote.ProfileChangeRecord
 import com.example.splendit.data.remote.RecordJson
+import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.RemoteChange
 import com.example.splendit.data.remote.RemoteRecord
 import com.example.splendit.data.remote.UserRecord
@@ -110,6 +115,9 @@ class OfflineGroupRepository(
 
     private val _events = MutableSharedFlow<GroupEvent>(extraBufferCapacity = 64)
     override val events: Flow<GroupEvent> = _events.asSharedFlow()
+
+    private val _profile = MutableStateFlow(Profile())
+    override val profile: StateFlow<Profile> = _profile.asStateFlow()
 
     override val supportsPhotos: Boolean = false
 
@@ -253,6 +261,11 @@ class OfflineGroupRepository(
     }
 
     private suspend fun receive(owner: String, record: RemoteRecord) {
+        // A group that no longer lists me: I was removed, so it is not mine to keep.
+        if (record is GroupRecord && owner !in record.members) {
+            cache.deleteRecord(owner, record.key)
+            return
+        }
         val missing = peopleIn(record) - synchronized(lock) { state.users.keys }
         if (missing.isNotEmpty()) {
             try {
@@ -269,6 +282,14 @@ class OfflineGroupRepository(
             val name = (record as? GroupRecord)?.let { mapOf(it.id to it.name) }.orEmpty()
             announce(record, name)
         }
+        // Removed from a group: the server no longer sends it, so drop it now, not at the
+        // next reload.
+        if (record is GroupChangeRecord &&
+            record.kind == GroupChangeRecord.KIND_REMOVE &&
+            record.member == owner
+        ) {
+            cache.deleteRecord(owner, "$GROUPS/${record.group}")
+        }
     }
 
     private fun UserRecord.cached(owner: String) = CachedUser(owner, id, name, phone, email)
@@ -278,6 +299,9 @@ class OfflineGroupRepository(
         is ExpenseRecord -> record.participants.toSet() + record.payer + record.creator
         is PaymentRecord -> setOf(record.from, record.to)
         is MessageRecord -> setOf(record.from)
+        is GroupChangeRecord -> setOf(record.by) + record.member.ifEmpty { record.by }
+        is ReminderRecord -> setOf(record.from, record.to)
+        is ProfileChangeRecord -> emptySet()
     }
 
     /**
@@ -291,9 +315,12 @@ class OfflineGroupRepository(
             is ExpenseRecord -> record.creator
             is PaymentRecord -> record.from
             is MessageRecord -> record.from
+            is GroupChangeRecord -> record.by
+            is ReminderRecord -> record.from
+            is ProfileChangeRecord -> record.user
         }
         if (author == me) return
-        val groupId = groupOf(record)
+        val groupId = groupOf(record) ?: return
         mutate { s -> s.copy(unread = s.unread + (groupId to (s.unread[groupId] ?: 0) + 1)) }
         val groupName = names[groupId] ?: group(groupId)?.name ?: return
         val event = when (record) {
@@ -325,15 +352,64 @@ class OfflineGroupRepository(
             }
 
             is MessageRecord -> null
+
+            is GroupChangeRecord -> when {
+                // Being added is announced by the group itself arriving.
+                record.kind == GroupChangeRecord.KIND_ADD && record.member == me -> null
+
+                record.kind == GroupChangeRecord.KIND_REMOVE && record.member == me ->
+                    GroupEvent.RemovedFromGroup(groupId, groupName, person(author).shortName)
+
+                else -> GroupEvent.GroupChanged(groupId, groupName, changeText(record, me))
+            }
+
+            is ReminderRecord -> if (record.to == me) {
+                GroupEvent.Reminder(
+                    groupId,
+                    groupName,
+                    person(author).shortName,
+                    format(record.amountOre / 100.0)
+                )
+            } else {
+                null
+            }
+
+            is ProfileChangeRecord -> null
         }
         event?.let(_events::tryEmit)
     }
 
-    private fun groupOf(record: RemoteRecord): String = when (record) {
+    /** The group a record belongs to; null for a profile change, which belongs to none. */
+    private fun groupOf(record: RemoteRecord): String? = when (record) {
         is GroupRecord -> record.id
         is ExpenseRecord -> record.group
         is PaymentRecord -> record.group
         is MessageRecord -> record.group
+        is GroupChangeRecord -> record.group
+        is ReminderRecord -> record.group
+        is ProfileChangeRecord -> null
+    }
+
+    /** "You renamed the group to “Lisbon”", "Sofie added Mads", … */
+    private fun changeText(c: GroupChangeRecord, me: String): String {
+        fun name(id: String) = person(id).fullName.takeIf { it != "Someone" }
+        val by = if (c.by == me) "You" else person(c.by).shortName
+        // The member's name is in the change, for when they are no longer in a shared group.
+        val member = when (c.member) {
+            me -> "you"
+            else -> name(c.member)?.substringBefore(' ') ?: c.text.ifBlank { "someone" }
+        }
+        return when (c.kind) {
+            GroupChangeRecord.KIND_NAME -> "$by renamed the group to “${c.text}”"
+            GroupChangeRecord.KIND_DESCRIPTION -> if (c.text.isBlank()) {
+                "$by removed the group description"
+            } else {
+                "$by changed the description: ${c.text}"
+            }
+            GroupChangeRecord.KIND_ADD -> "$by added $member"
+            GroupChangeRecord.KIND_REMOVE -> "$by removed $member"
+            else -> "$by changed the group"
+        }
     }
 
     // Writes
@@ -394,6 +470,72 @@ class OfflineGroupRepository(
         )
         write(record, record.name)
         return record.id
+    }
+
+    override fun updateGroup(
+        groupId: String,
+        name: String,
+        description: String,
+        members: List<String>
+    ) {
+        val me = me
+        val g = group(groupId) ?: return
+        // Only the admin can edit; the server enforces the same rule.
+        if (g.createdBy != me) return
+        val now = clock()
+        // Kind, text, member. An added or removed member's name goes in the text.
+        val changes = buildList {
+            val newName = name.trim()
+            if (newName.isNotEmpty() && newName != g.name) {
+                add(Triple(GroupChangeRecord.KIND_NAME, newName, ""))
+            }
+            val newDescription = description.trim()
+            if (newDescription != g.description) {
+                add(Triple(GroupChangeRecord.KIND_DESCRIPTION, newDescription, ""))
+            }
+            members.distinct().filter { it !in g.members }.forEach {
+                add(Triple(GroupChangeRecord.KIND_ADD, person(it).fullName, it))
+            }
+            g.members.filter { it !in members && it != me }.forEach {
+                add(Triple(GroupChangeRecord.KIND_REMOVE, person(it).fullName, it))
+            }
+        }
+        changes.forEachIndexed { i, (kind, text, member) ->
+            val record = GroupChangeRecord(
+                id = RecordJson.newId(),
+                group = groupId,
+                by = me,
+                kind = kind,
+                text = text,
+                member = member,
+                // Distinct times keep the edits in order in the group's history.
+                created = now + i
+            )
+            write(record, "${g.name} · ${changeText(record, me)}")
+        }
+    }
+
+    override fun remind(groupId: String, personId: String) {
+        val me = me
+        val g = group(groupId) ?: return
+        if (personId == me) return
+        val owed = Ledger.debts(g).filter { it.from == personId && it.to == me }.sumOf { it.amount }
+        val amountOre = (owed * 100).roundToLong()
+        if (amountOre <= 0) return
+        val record = ReminderRecord(RecordJson.newId(), groupId, me, personId, amountOre, clock())
+        write(record, "Reminder to ${person(personId).shortName} · ${format(owed)}")
+    }
+
+    override fun updateProfile(name: String, phone: String) {
+        val record = ProfileChangeRecord(
+            id = RecordJson.newId(),
+            user = me,
+            name = name.trim(),
+            phone = phone.trim(),
+            created = clock()
+        )
+        if (record.name.isEmpty()) return
+        write(record, "Your profile")
     }
 
     override fun sendText(groupId: String, text: String) {
@@ -458,7 +600,7 @@ class OfflineGroupRepository(
     // Reads
 
     override fun person(id: String): Person {
-        val user = synchronized(lock) { state.users[id] }
+        val user = synchronized(lock) { profiled(state)[id] }
         val name = user?.name?.trim().orEmpty().ifEmpty { user?.phone ?: "Someone" }
         return Person(
             id = id,
@@ -498,33 +640,84 @@ class OfflineGroupRepository(
     private fun mutate(transform: (State) -> State) = synchronized(lock) {
         state = transform(state)
         _groups.value = assemble(state)
+        _profile.value = profileOf(state)
         _syncState.value = _syncState.value.copy(lastSyncedAt = state.lastSyncedAt)
+    }
+
+    /** My writes the server hasn't confirmed yet, oldest first, with their status. */
+    private fun queuedRecords(s: State): List<Pair<RemoteRecord, SyncStatus>> = s.outbox
+        .mapNotNull { entry -> RecordJson.stored(entry.json)?.let { it to entry.status } }
+        // Once the server has it (e.g. the realtime echo), the cache's copy wins.
+        .filter { (record, _) -> record.key !in s.records }
+        .map { (record, outboxStatus) ->
+            record to when (outboxStatus) {
+                OutboxStatus.PENDING -> SyncStatus.PENDING
+                OutboxStatus.FAILED -> SyncStatus.FAILED
+            }
+        }
+
+    /** My latest profile change, confirmed or queued, with its status. */
+    private fun latestProfileChange(s: State): Pair<ProfileChangeRecord, SyncStatus>? {
+        val confirmed = s.records.values.filterIsInstance<ProfileChangeRecord>()
+            .filter { it.user == s.userId }
+            .maxByOrNull { it.created }
+            ?.let { it to SyncStatus.SYNCED }
+        val queued = queuedRecords(s)
+            .lastOrNull { (r, _) -> r is ProfileChangeRecord && r.user == s.userId }
+            ?.let { (r, status) -> r as ProfileChangeRecord to status }
+        // A queued change is always newer than what the server has.
+        return queued ?: confirmed
+    }
+
+    /** [State.users] with my own record showing my latest name and phone. */
+    private fun profiled(s: State): Map<String, UserRecord> {
+        val (change, _) = latestProfileChange(s) ?: return s.users
+        val mine = s.users[s.userId] ?: UserRecord(s.userId, "", "")
+        val edited = mine.copy(name = change.name, phone = change.phone.ifEmpty { mine.phone })
+        return s.users + (s.userId to edited)
+    }
+
+    private fun profileOf(s: State): Profile {
+        val user = profiled(s)[s.userId]
+        val change = latestProfileChange(s)
+        return Profile(
+            name = user?.name.orEmpty(),
+            phone = user?.phone.orEmpty(),
+            sync = change?.second ?: SyncStatus.SYNCED,
+            changeId = change?.takeIf { it.second != SyncStatus.SYNCED }?.first?.id
+        )
     }
 
     /** Turns the flat records (confirmed and queued) into the [Group]s the screens show. */
     private fun assemble(s: State): List<Group> {
         val me = s.userId
-        val queued = s.outbox
-            .mapNotNull { entry -> RecordJson.stored(entry.json)?.let { it to entry.status } }
-            // Once the server has it (e.g. the realtime echo), the cache's copy wins.
-            .filter { (record, _) -> record.key !in s.records }
-        val status = queued.associate { (record, outboxStatus) ->
-            record.key to when (outboxStatus) {
-                OutboxStatus.PENDING -> SyncStatus.PENDING
-                OutboxStatus.FAILED -> SyncStatus.FAILED
-            }
-        }
+        val queued = queuedRecords(s)
+        val status = queued.associate { (record, sync) -> record.key to sync }
         fun statusOf(r: RemoteRecord) = status[r.key] ?: SyncStatus.SYNCED
 
         val all = s.records.values + queued.map { it.first }
-        val items = all.filter { it !is GroupRecord }.groupBy(::groupOf)
+        val items = all.filter { it !is GroupRecord }
+            .mapNotNull { r -> groupOf(r)?.let { it to r } }
+            .groupBy({ it.first }, { it.second })
         val paymentsByExpense = all.filterIsInstance<PaymentRecord>().groupBy { it.expense }
+        // The server applies an edit to the group itself; until then, apply it here. A refused
+        // edit is not: the group shows what the server has, the history shows the edit failed.
+        val pendingEdits = queued
+            .filter { (_, sync) -> sync == SyncStatus.PENDING }
+            .map { it.first }
+            .filterIsInstance<GroupChangeRecord>()
+            .groupBy { it.group }
 
-        fun name(id: String) = s.users[id]?.name?.trim().orEmpty().ifEmpty { "Someone" }
+        val users = profiled(s)
+        fun name(id: String) = users[id]?.name?.trim().orEmpty().ifEmpty { "Someone" }
         fun who(id: String) = if (id == me) "You" else name(id).substringBefore(' ')
         fun whom(id: String) = if (id == me) "you" else name(id).substringBefore(' ')
 
-        return all.filterIsInstance<GroupRecord>().map { g ->
+        val groups = all.filterIsInstance<GroupRecord>()
+            .map { pendingEdits[it.id].orEmpty().fold(it, ::edited) }
+            // A copy that no longer lists me (I was just removed) is not mine to show.
+            .filter { me in it.members }
+        return groups.map { g ->
             val timeline = items[g.id].orEmpty().sortedBy { it.created }
             val messages = buildList {
                 add(Message.System("${g.id}-created", "${who(g.admin)} created the group"))
@@ -546,10 +739,29 @@ class OfflineGroupRepository(
                         )
 
                         is MessageRecord -> add(Message.Text(r.id, r.from, r.text, statusOf(r)))
-                        is GroupRecord -> Unit
+
+                        is GroupChangeRecord -> add(
+                            Message.System(r.id, changeText(r, me), statusOf(r))
+                        )
+
+                        is ReminderRecord -> {
+                            val amount = format(r.amountOre / 100.0)
+                            val text = if (r.from == me) {
+                                "You reminded ${whom(r.to)} to pay you $amount"
+                            } else {
+                                "${who(r.from)} reminded ${whom(r.to)} to pay $amount"
+                            }
+                            add(Message.System(r.id, text, statusOf(r)))
+                        }
+
+                        is GroupRecord, is ProfileChangeRecord -> Unit
                     }
                 }
             }
+            val reminded = timeline.filterIsInstance<ReminderRecord>()
+                .filter { it.from == me }
+                .groupBy { it.to }
+                .mapValues { (_, list) -> list.maxOf { it.created } }
             val updated = maxOf(g.created, timeline.lastOrNull()?.created ?: 0)
             Group(
                 id = g.id,
@@ -562,10 +774,22 @@ class OfflineGroupRepository(
                 whenLabel = whenLabel(updated),
                 unread = s.unread[g.id] ?: 0,
                 messages = messages,
-                sync = statusOf(g)
+                sync = statusOf(g),
+                reminded = reminded
             )
         }.sortedByDescending { it.updated }
     }
+
+    /** [group] as it will be once the server has applied [change]. */
+    private fun edited(group: GroupRecord, change: GroupChangeRecord): GroupRecord =
+        when (change.kind) {
+            GroupChangeRecord.KIND_NAME -> group.copy(name = change.text)
+            GroupChangeRecord.KIND_DESCRIPTION -> group.copy(description = change.text)
+            GroupChangeRecord.KIND_ADD ->
+                group.copy(members = (group.members + change.member).distinct())
+            GroupChangeRecord.KIND_REMOVE -> group.copy(members = group.members - change.member)
+            else -> group
+        }
 
     private fun ExpenseRecord.toMessage(
         payments: List<PaymentRecord>,

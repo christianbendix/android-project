@@ -46,6 +46,7 @@ import com.example.splendit.R
 import com.example.splendit.ui.components.FadeDivider
 import com.example.splendit.ui.components.SwIcon
 import com.example.splendit.ui.create.CreateGroupScreen
+import com.example.splendit.ui.editgroup.EditGroupScreen
 import com.example.splendit.ui.group.GroupScreen
 import com.example.splendit.ui.home.HomeScreen
 import com.example.splendit.ui.jackpot.JackpotScreen
@@ -61,9 +62,11 @@ object Routes {
     const val ARG_OPEN_EXPENSE = "openExpense"
     const val GROUP = "group/{$ARG_GROUP_ID}?$ARG_OPEN_EXPENSE={$ARG_OPEN_EXPENSE}"
     const val JACKPOT = "jackpot/{$ARG_GROUP_ID}"
+    const val GROUP_INFO = "groupinfo/{$ARG_GROUP_ID}"
 
     fun group(id: String, openExpense: Boolean = false) = "group/$id?$ARG_OPEN_EXPENSE=$openExpense"
     fun jackpot(id: String) = "jackpot/$id"
+    fun groupInfo(id: String) = "groupinfo/$id"
 }
 
 /**
@@ -132,8 +135,15 @@ fun SplitwheelApp(
             ) {
                 GroupScreen(
                     onBack = { navController.popBackStack() },
-                    onOpenJackpot = { navController.navigate(Routes.jackpot(it)) }
+                    onOpenJackpot = { navController.navigate(Routes.jackpot(it)) },
+                    onOpenInfo = { navController.navigate(Routes.groupInfo(it)) }
                 )
+            }
+            composable(
+                Routes.GROUP_INFO,
+                arguments = listOf(navArgument(Routes.ARG_GROUP_ID) { type = NavType.StringType })
+            ) {
+                EditGroupScreen(onBack = { navController.popBackStack() })
             }
             composable(
                 Routes.JACKPOT,

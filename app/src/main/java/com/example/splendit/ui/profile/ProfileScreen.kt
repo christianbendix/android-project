@@ -19,9 +19,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,8 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,6 +46,8 @@ import com.example.splendit.R
 import com.example.splendit.ui.components.Avatar
 import com.example.splendit.ui.components.FadeDivider
 import com.example.splendit.ui.components.SwIcon
+import com.example.splendit.ui.components.SwTextField
+import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.theme.Sw
 
 @Composable
@@ -49,11 +56,41 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = viewModel(factory = ProfileViewModel.Factory)
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    ProfileContent(state, contentPadding, onLogout = viewModel::logout)
+    ProfileContent(
+        state,
+        contentPadding,
+        ProfileActions(
+            onLogout = viewModel::logout,
+            onEdit = viewModel::startEdit,
+            onRetry = viewModel::retryProfile,
+            onNotification = viewModel::setNotification
+        )
+    )
+    state.editor?.let {
+        EditProfileDialog(
+            it,
+            onNameChange = viewModel::onNameChange,
+            onPhoneChange = viewModel::onPhoneChange,
+            onSave = viewModel::saveEdit,
+            onCancel = viewModel::cancelEdit
+        )
+    }
 }
 
+/** What the Profile screen can ask for; empty defaults keep previews short. */
+data class ProfileActions(
+    val onLogout: () -> Unit = {},
+    val onEdit: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+    val onNotification: (NotificationKind, Boolean) -> Unit = { _, _ -> }
+)
+
+/** For UI tests. */
+const val EDIT_NAME_FIELD = "profile_edit_name"
+const val EDIT_PHONE_FIELD = "profile_edit_phone"
+
 @Composable
-fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, onLogout: () -> Unit) {
+fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, actions: ProfileActions) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -98,6 +135,12 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, onLogou
                     modifier = Modifier.padding(top = 14.dp)
                 )
                 Text(state.email, fontSize = 13.sp, color = Sw.colors.neutral500)
+                if (state.phone.isNotEmpty()) {
+                    Text(state.phone, fontSize = 13.sp, color = Sw.colors.neutral500)
+                }
+                state.profileSync?.let {
+                    SyncChip(it, onRetry = actions.onRetry, Modifier.padding(top = 8.dp))
+                }
             }
         }
         item {
@@ -118,7 +161,7 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, onLogou
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
-                    onClick = {},
+                    onClick = actions.onEdit,
                     shape = CircleShape,
                     border = BorderStroke(1.dp, Sw.colors.divider),
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -126,7 +169,7 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, onLogou
                         contentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier.weight(1f).height(46.dp)
-                ) { Text(stringResource(R.string.share_profile)) }
+                ) { Text(stringResource(R.string.edit_profile)) }
                 OutlinedButton(
                     onClick = {},
                     shape = CircleShape,
@@ -186,12 +229,122 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, onLogou
                 }
             }
         }
+        item { NotificationSettingsCard(state, actions.onNotification) }
         item {
-            TextButton(onClick = onLogout) {
+            TextButton(onClick = actions.onLogout) {
                 Text(stringResource(R.string.log_out), color = Sw.colors.neutral400)
             }
         }
     }
+}
+
+@Composable
+private fun NotificationSettingsCard(
+    state: ProfileUiState,
+    onChange: (NotificationKind, Boolean) -> Unit
+) {
+    val n = state.notifications
+    val rows = listOf(
+        Triple(NotificationKind.EXPENSES, R.string.notify_expenses, n.expenses),
+        Triple(NotificationKind.PAYMENTS, R.string.notify_payments, n.payments),
+        Triple(NotificationKind.GROUPS, R.string.notify_groups, n.groups),
+        Triple(NotificationKind.REMINDERS, R.string.notify_reminders, n.reminders)
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.notifications), style = MaterialTheme.typography.titleMedium)
+        Column(
+            Modifier
+                .shadow(1.dp, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surface)
+        ) {
+            rows.forEachIndexed { i, (kind, label, on) ->
+                if (i > 0) FadeDivider()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(label), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = on,
+                        onCheckedChange = { onChange(kind, it) },
+                        colors = SwitchDefaults.colors(
+                            checkedTrackColor = Sw.colors.accent400,
+                            checkedThumbColor = MaterialTheme.colorScheme.surface
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditProfileDialog(
+    editor: ProfileEditor,
+    onNameChange: (String) -> Unit,
+    onPhoneChange: (String) -> Unit,
+    onSave: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.edit_profile)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    stringResource(R.string.profile_name),
+                    fontSize = 12.sp,
+                    color = Sw.colors.neutral400
+                )
+                SwTextField(
+                    value = editor.name,
+                    onValueChange = onNameChange,
+                    placeholder = "Peter Hansen",
+                    background = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxWidth().testTag(EDIT_NAME_FIELD)
+                )
+                Text(
+                    stringResource(R.string.profile_phone),
+                    fontSize = 12.sp,
+                    color = Sw.colors.neutral400
+                )
+                SwTextField(
+                    value = editor.phone,
+                    onValueChange = onPhoneChange,
+                    placeholder = "+45 12 34 56 78",
+                    background = MaterialTheme.colorScheme.background,
+                    keyboardType = KeyboardType.Phone,
+                    modifier = Modifier.fillMaxWidth().testTag(EDIT_PHONE_FIELD)
+                )
+                editor.error?.let {
+                    Text(
+                        stringResource(it),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Text(
+                    stringResource(R.string.profile_saved_offline),
+                    fontSize = 12.sp,
+                    color = Sw.colors.neutral500
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave) {
+                Text(stringResource(R.string.save), color = Sw.colors.accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.cancel), color = Sw.colors.neutral400)
+            }
+        }
+    )
 }
 
 @Composable

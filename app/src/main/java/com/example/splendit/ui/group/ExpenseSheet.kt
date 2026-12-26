@@ -117,6 +117,7 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
         Participants(sheet, viewModel)
         SplitSection(sheet, viewModel)
         Methods(d.method, viewModel::onMethodChange)
+        if (sheet.payerChips.isNotEmpty()) Payer(sheet, viewModel)
         sheet.cashbackHint?.let {
             Text("★ $it", fontSize = 12.sp, color = Sw.colors.accent300)
         }
@@ -178,7 +179,6 @@ private fun AmountField(sheet: ExpenseSheetUiState, onChange: (String) -> Unit) 
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Participants(sheet: ExpenseSheetUiState, viewModel: GroupViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -188,39 +188,54 @@ private fun Participants(sheet: ExpenseSheetUiState, viewModel: GroupViewModel) 
                 Text(sheet.allLabel, fontSize = 12.sp, color = Sw.colors.accent)
             }
         }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            sheet.chips.forEach { chip ->
-                val on = chip.selected
-                Row(
-                    Modifier
-                        .clip(CircleShape)
-                        .background(if (on) Sw.colors.accent800 else Color.Transparent)
-                        .border(
-                            1.dp,
-                            if (on) Sw.colors.accent400 else Sw.colors.neutral700,
-                            CircleShape
-                        )
-                        .clickable { viewModel.toggleParticipant(chip.id) }
-                        .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Avatar(
-                        chip.initials,
-                        size = 26.dp,
-                        background = if (on) Sw.colors.accent400 else Sw.colors.neutral800,
-                        contentColor = if (on) Sw.colors.surface else Sw.colors.neutral300,
-                        fontSize = 10.sp
+        ChipRow(sheet.chips, viewModel::toggleParticipant)
+    }
+}
+
+/** "Who paid?" for a bill that is already paid. */
+@Composable
+private fun Payer(sheet: ExpenseSheetUiState, viewModel: GroupViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Label(stringResource(R.string.who_paid))
+        ChipRow(sheet.payerChips, viewModel::onPayerChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipRow(chips: List<ParticipantChip>, onClick: (String) -> Unit) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        chips.forEach { chip ->
+            val on = chip.selected
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (on) Sw.colors.accent800 else Color.Transparent)
+                    .border(
+                        1.dp,
+                        if (on) Sw.colors.accent400 else Sw.colors.neutral700,
+                        CircleShape
                     )
-                    Text(
-                        chip.name,
-                        fontSize = 13.sp,
-                        color = if (on) Sw.colors.accent200 else Sw.colors.neutral400
-                    )
-                }
+                    .clickable { onClick(chip.id) }
+                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Avatar(
+                    chip.initials,
+                    size = 26.dp,
+                    background = if (on) Sw.colors.accent400 else Sw.colors.neutral800,
+                    contentColor = if (on) Sw.colors.surface else Sw.colors.neutral300,
+                    fontSize = 10.sp
+                )
+                Text(
+                    chip.name,
+                    fontSize = 13.sp,
+                    color = if (on) Sw.colors.accent200 else Sw.colors.neutral400
+                )
             }
         }
     }

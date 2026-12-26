@@ -51,7 +51,8 @@ private data class SheetState(val open: Boolean = false, val draft: ExpenseDraft
 class GroupViewModel(
     private val repository: GroupRepository,
     savedStateHandle: SavedStateHandle,
-    private val random: Random = Random.Default
+    private val random: Random = Random.Default,
+    private val clock: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
     val groupId: String = checkNotNull(savedStateHandle[Routes.ARG_GROUP_ID])
     private val me: String get() = repository.me
@@ -59,21 +60,25 @@ class GroupViewModel(
     private val chatText = MutableStateFlow("")
     private val sheet = MutableStateFlow(SheetState())
     private val game = MutableStateFlow<GameState?>(null)
+    private val balancesOpen = MutableStateFlow(false)
     private var gameJob: Job? = null
 
     val uiState: StateFlow<GroupUiState> =
-        combine(repository.groups, chatText, sheet, game, repository.syncState) {
-                groups,
-                text,
-                sh,
-                gm,
-                sync
-            ->
+        combine(
+            combine(repository.groups, balancesOpen) { groups, open -> groups to open },
+            chatText,
+            sheet,
+            game,
+            repository.syncState
+        ) { (groups, open), text, sh, gm, sync ->
             val g = groups.firstOrNull { it.id == groupId }
             if (g == null) {
                 GroupUiState()
             } else {
-                buildState(g, text, sh, gm).copy(offlineBanner = offlineBanner(sync))
+                buildState(g, text, sh, gm).copy(
+                    offlineBanner = offlineBanner(sync),
+                    balances = if (open) balancesState(g) else null
+                )
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, GroupUiState())
 
@@ -109,6 +114,19 @@ class GroupViewModel(
         Ledger.unpaidByMe(g, me).forEach { repository.pay(groupId, it.id, me) }
     }
 
+    // Balances
+
+    fun openBalances() {
+        balancesOpen.value = true
+    }
+
+    fun closeBalances() {
+        balancesOpen.value = false
+    }
+
+    /** Asks [personId] to pay what they owe me; the sheet then shows them as reminded. */
+    fun remind(personId: String) = repository.remind(groupId, personId)
+
     // Expense sheet
 
     fun openSheet() {
@@ -134,6 +152,7 @@ class GroupViewModel(
     fun toggleAllParticipants() = editDraft { d -> group?.let { d.toggleAll(it.members) } ?: d }
     fun onSplitModeChange(mode: SplitMode) = editDraft { it.withSplit(mode) }
     fun onMethodChange(method: PayMethod) = editDraft { it.copy(method = method) }
+    fun onPayerChange(id: String) = editDraft { it.withPayer(id) }
     fun resetSplit() = editDraft { it.resetSplit() }
     fun coverFor(id: String) = editDraft { it.coverFor(id) }
 
@@ -172,7 +191,7 @@ class GroupViewModel(
             draft = d,
             fractions = d.fractions(),
             phase = if (even) GamePhase.DONE else GamePhase.READY,
-            winner = if (even) me else null
+            winner = if (even) d.paidBy else null
         )
         sheet.update { it.copy(open = false) }
     }
@@ -257,6 +276,7 @@ class GroupViewModel(
         val jp = g.jackpot
         return GroupUiState(
             found = true,
+            isAdmin = g.createdBy == me,
             name = g.name,
             initials = g.initials,
             photoUri = g.photoUri,
@@ -429,6 +449,13 @@ class GroupViewModel(
             chips = g.members.map { id ->
                 ParticipantChip(id, repository.person(id).initials, name(id), id in d.participants)
             },
+            payerChips = if (d.method == PayMethod.EVEN) {
+                g.members.map { id ->
+                    ParticipantChip(id, repository.person(id).initials, name(id), id == d.paidBy)
+                }
+            } else {
+                emptyList()
+            },
             allLabel = if (d.participants.size == g.members.size) "Clear" else "Select all",
             splitRows = rows,
             unitLabel = if (pct) "%" else currencyLabel,
@@ -448,7 +475,7 @@ class GroupViewModel(
             continueLabel = when (d.method) {
                 PayMethod.WHEEL -> "Go to the wheel"
                 PayMethod.CARD -> "Deal the cards"
-                PayMethod.EVEN -> "Send requests"
+                PayMethod.EVEN -> if (d.paidBy == me) "Send requests" else "Add the bill"
             },
             canContinue = d.isValid
         )
@@ -466,14 +493,16 @@ class GroupViewModel(
             subtitle = "${gm.draft.title} · ${fmt(total)}",
             billTitle = gm.draft.title,
             total = fmt(total),
-            getBack = fmt(total * (1 - (gm.fractions[me] ?: 0.0))),
+            getBack = fmt(total * (1 - (gm.winner?.let { gm.fractions[it] } ?: 0.0))),
+            getBackLabel = if (gm.winner == me) "You get back" else "$winnerName gets back",
             participants = gm.participants,
             wheelLabels = gm.participants.map(::name),
             rotation = gm.rotation,
             winner = gm.winner,
             winnerInitials = winner?.initials.orEmpty(),
             winnerLine = when {
-                gm.type == PayMethod.EVEN -> "You paid"
+                gm.type == PayMethod.EVEN && gm.winner == me -> "You paid"
+                gm.type == PayMethod.EVEN -> "${winner?.shortName} paid"
                 gm.winner == me -> "You pay the bill"
                 else -> "${winner?.shortName} pays the bill"
             },
@@ -504,6 +533,46 @@ class GroupViewModel(
         )
     }
 
+    private fun balancesState(g: Group): BalancesUiState {
+        val fmt = repository::format
+        val rows = Ledger.balances(g).map { (id, amount) ->
+            val p = repository.person(id)
+            val you = id == me
+            BalanceRow(
+                id = id,
+                initials = p.initials,
+                name = if (you) "You" else p.fullName,
+                line = when {
+                    amount >= 0.5 -> (if (you) "are owed " else "is owed ") + fmt(amount)
+                    amount <= -0.5 -> (if (you) "owe " else "owes ") + fmt(amount)
+                    else -> if (you) "are settled up" else "is settled up"
+                },
+                tone = when {
+                    amount >= 0.5 -> BalanceTone.OWED
+                    amount <= -0.5 -> BalanceTone.OWE
+                    else -> BalanceTone.SETTLED
+                }
+            )
+        }.sortedWith(compareBy({ it.id != me }, { it.tone == BalanceTone.SETTLED }))
+        val debts = Ledger.debts(g).map { d ->
+            val owedToMe = d.to == me && d.from != me
+            val recently = g.reminded[d.from]?.let { clock() - it < REMIND_AGAIN_MILLIS } == true
+            DebtRow(
+                from = d.from,
+                to = d.to,
+                line = "${name(d.from)} ${if (d.from == me) "owe" else "owes"} " +
+                    "${if (d.to == me) "you" else name(d.to)} ${fmt(d.amount)}",
+                remindLabel = when {
+                    !owedToMe -> null
+                    recently -> "Reminded"
+                    else -> "Remind"
+                },
+                canRemind = owedToMe && !recently
+            )
+        }
+        return BalancesUiState(rows, debts)
+    }
+
     private fun decimalText(value: Double, decimals: Int): String {
         val factor = if (decimals == 1) 10.0 else 100.0
         val rounded = (value * factor).roundToInt() / factor
@@ -513,6 +582,9 @@ class GroupViewModel(
     companion object {
         const val SPIN_MILLIS = 4_800L
         const val CARD_MILLIS = 420L
+
+        /** After a reminder, the Remind button rests this long so nobody is spammed. */
+        const val REMIND_AGAIN_MILLIS = 12 * 60 * 60 * 1_000L
 
         val Factory = viewModelFactory {
             initializer { GroupViewModel(groupRepository, createSavedStateHandle()) }

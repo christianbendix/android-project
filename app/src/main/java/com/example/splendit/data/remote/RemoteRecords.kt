@@ -76,11 +76,61 @@ data class MessageRecord(
     override val collection get() = MESSAGES
 }
 
+/**
+ * One edit of a group by its admin. The server applies it to the group (`pb_hooks/changes.pb.js`)
+ * and keeps it as the group's history. [kind] is one of the `KIND_` constants; [text] is the new
+ * name or description, or the name of the [member] added or removed.
+ */
+data class GroupChangeRecord(
+    override val id: String,
+    val group: String,
+    val by: String,
+    val kind: String,
+    val text: String = "",
+    val member: String = "",
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = GROUP_CHANGES
+
+    companion object {
+        const val KIND_NAME = "name"
+        const val KIND_DESCRIPTION = "description"
+        const val KIND_ADD = "add"
+        const val KIND_REMOVE = "remove"
+    }
+}
+
+/** [from] asks [to] to pay what they owe them in [group]. Only the two of them can read it. */
+data class ReminderRecord(
+    override val id: String,
+    val group: String,
+    val from: String,
+    val to: String,
+    val amountOre: Long,
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = REMINDERS
+}
+
+/** The signed-in user's new name and phone. The server applies it to their user record. */
+data class ProfileChangeRecord(
+    override val id: String,
+    val user: String,
+    val name: String,
+    val phone: String,
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = PROFILE_CHANGES
+}
+
 const val USERS = "users"
 const val GROUPS = "groups"
 const val EXPENSES = "expenses"
 const val PAYMENTS = "payments"
 const val MESSAGES = "messages"
+const val GROUP_CHANGES = "group_changes"
+const val REMINDERS = "reminders"
+const val PROFILE_CHANGES = "profile_changes"
 
 /** Everything the signed-in user can read, as returned by a full reload. */
 data class Snapshot(
@@ -88,9 +138,14 @@ data class Snapshot(
     val expenses: List<ExpenseRecord> = emptyList(),
     val payments: List<PaymentRecord> = emptyList(),
     val messages: List<MessageRecord> = emptyList(),
-    val users: List<UserRecord> = emptyList()
+    val users: List<UserRecord> = emptyList(),
+    val groupChanges: List<GroupChangeRecord> = emptyList(),
+    val reminders: List<ReminderRecord> = emptyList(),
+    val profileChanges: List<ProfileChangeRecord> = emptyList()
 ) {
-    val records: List<RemoteRecord> get() = groups + expenses + payments + messages
+    val records: List<RemoteRecord>
+        get() = groups + expenses + payments + messages + groupChanges + reminders +
+            profileChanges
 }
 
 /** Converts between [RemoteRecord]s and PocketBase's JSON. */
@@ -112,7 +167,7 @@ object RecordJson {
         email = json.optString("email")
     )
 
-    /** Parses a record from any of the four group collections; null for anything else. */
+    /** Parses a record from any of the group collections; null for anything else. */
     fun record(json: JSONObject): RemoteRecord? = when (json.optString("collectionName")) {
         GROUPS -> GroupRecord(
             id = json.getString("id"),
@@ -157,6 +212,33 @@ object RecordJson {
             created = time(json.optString("created"))
         )
 
+        GROUP_CHANGES -> GroupChangeRecord(
+            id = json.getString("id"),
+            group = json.optString("group"),
+            by = json.optString("by"),
+            kind = json.optString("kind"),
+            text = json.optString("text"),
+            member = json.optString("member"),
+            created = time(json.optString("created"))
+        )
+
+        REMINDERS -> ReminderRecord(
+            id = json.getString("id"),
+            group = json.optString("group"),
+            from = json.optString("from"),
+            to = json.optString("to"),
+            amountOre = json.optLong("amount_ore"),
+            created = time(json.optString("created"))
+        )
+
+        PROFILE_CHANGES -> ProfileChangeRecord(
+            id = json.getString("id"),
+            user = json.optString("user"),
+            name = json.optString("name"),
+            phone = json.optString("phone"),
+            created = time(json.optString("created"))
+        )
+
         else -> null
     }
 
@@ -194,6 +276,27 @@ object RecordJson {
             .put("group", record.group)
             .put("from", record.from)
             .put("text", record.text)
+
+        is GroupChangeRecord -> JSONObject()
+            .put("id", record.id)
+            .put("group", record.group)
+            .put("by", record.by)
+            .put("kind", record.kind)
+            .put("text", record.text)
+            .put("member", record.member)
+
+        is ReminderRecord -> JSONObject()
+            .put("id", record.id)
+            .put("group", record.group)
+            .put("from", record.from)
+            .put("to", record.to)
+            .put("amount_ore", record.amountOre)
+
+        is ProfileChangeRecord -> JSONObject()
+            .put("id", record.id)
+            .put("user", record.user)
+            .put("name", record.name)
+            .put("phone", record.phone)
     }
 
     private fun JSONArray?.strings(): List<String> =

@@ -25,6 +25,17 @@ class ExpenseDraftTest {
     }
 
     @Test
+    fun payerIsMeUntilSomeoneElseIsPicked_andTheSplitIsKept() {
+        assertEquals(ME, draft.paidBy)
+
+        val paidByMads = draft.withSplit(SplitMode.PERCENT).withPayer("mads")
+
+        assertEquals("mads", paidByMads.paidBy)
+        assertEquals(SplitMode.PERCENT, paidByMads.split)
+        assertTrue(paidByMads.isValid)
+    }
+
+    @Test
     fun commaDecimalIsParsed() {
         assertEquals(12.5, draft.copy(amount = "12,5").amountValue, 1e-9)
     }

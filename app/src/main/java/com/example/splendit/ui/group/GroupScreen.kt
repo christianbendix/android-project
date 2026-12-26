@@ -6,8 +6,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,16 +33,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -68,6 +74,7 @@ import com.example.splendit.ui.theme.Sw
 fun GroupScreen(
     onBack: () -> Unit,
     onOpenJackpot: (String) -> Unit,
+    onOpenInfo: (String) -> Unit,
     viewModel: GroupViewModel = viewModel(factory = GroupViewModel.Factory)
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -78,6 +85,7 @@ fun GroupScreen(
 
     BackHandler(enabled = state.sheet != null) { viewModel.closeSheet() }
     BackHandler(enabled = state.game != null) { viewModel.closeGame() }
+    BackHandler(enabled = state.balances != null) { viewModel.closeBalances() }
 
     Box(
         Modifier
@@ -85,11 +93,15 @@ fun GroupScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            GroupHeader(state, onBack)
+            GroupHeader(state, onBack, onInfo = { onOpenInfo(viewModel.groupId) })
             state.offlineBanner?.let {
                 OfflineBanner(it, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp))
             }
-            BalanceBanner(state, onSettle = viewModel::settleAll)
+            BalanceBanner(
+                state,
+                onSettle = viewModel::settleAll,
+                onOpen = viewModel::openBalances
+            )
             state.jackpot?.let { JackpotBannerCard(it) { onOpenJackpot(viewModel.groupId) } }
             Chat(
                 state.items,
@@ -115,13 +127,17 @@ fun GroupScreen(
                 onExpense = viewModel::openSheet
             )
         }
+        state.balances?.let {
+            BalancesSheet(it, onRemind = viewModel::remind, onClose = viewModel::closeBalances)
+        }
         state.sheet?.let { ExpenseSheet(it, viewModel) }
         state.game?.let { GameOverlay(it, viewModel) }
     }
 }
 
 @Composable
-private fun GroupHeader(state: GroupUiState, onBack: () -> Unit) {
+private fun GroupHeader(state: GroupUiState, onBack: () -> Unit, onInfo: () -> Unit) {
+    val infoLabel = stringResource(if (state.isAdmin) R.string.edit_group else R.string.group_info)
     Row(
         Modifier
             .fillMaxWidth()
@@ -138,7 +154,12 @@ private fun GroupHeader(state: GroupUiState, onBack: () -> Unit) {
             contentColor = Sw.colors.accent300,
             photoUri = state.photoUri
         )
-        Column(Modifier.weight(1f)) {
+        Column(
+            Modifier
+                .weight(1f)
+                .clickable(onClickLabel = infoLabel, onClick = onInfo)
+                .testTag(GROUP_INFO)
+        ) {
             Text(
                 state.name,
                 fontSize = 15.5.sp,
@@ -167,8 +188,12 @@ private fun GroupHeader(state: GroupUiState, onBack: () -> Unit) {
     }
 }
 
+/** For UI tests: the header's name and members open the group's info. */
+const val GROUP_INFO = "group_info"
+
 @Composable
-private fun BalanceBanner(state: GroupUiState, onSettle: () -> Unit) {
+private fun BalanceBanner(state: GroupUiState, onSettle: () -> Unit, onOpen: () -> Unit) {
+    val openLabel = stringResource(R.string.see_balances)
     Row(
         Modifier
             .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
@@ -176,6 +201,7 @@ private fun BalanceBanner(state: GroupUiState, onSettle: () -> Unit) {
             .shadow(1.dp, RoundedCornerShape(14.dp))
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClickLabel = openLabel, onClick = onOpen)
             .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -215,9 +241,114 @@ private fun BalanceBanner(state: GroupUiState, onSettle: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.width(132.dp)
             )
+        } ?: SwIcon(R.drawable.ic_chevron_right, size = 14.dp, tint = Sw.colors.neutral500)
+    }
+}
+
+/** Everyone's balance and who owes whom, with Remind for those who owe me. */
+@Composable
+private fun BoxScope.BalancesSheet(
+    balances: BalancesUiState,
+    onRemind: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0x591B1D2A))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClose
+            )
+    )
+    LazyColumn(
+        Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .heightIn(max = 560.dp)
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .navigationBarsPadding()
+            .testTag(BALANCES_SHEET),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.balances),
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onClose) {
+                    Text(stringResource(R.string.close), color = Sw.colors.neutral400)
+                }
+            }
+        }
+        items(balances.rows, key = { "balance-${it.id}" }) { row ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Avatar(row.initials, size = 32.dp, fontSize = 11.sp)
+                Text(row.name, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(
+                    row.line,
+                    fontSize = 13.sp,
+                    color = when (row.tone) {
+                        BalanceTone.SETTLED -> Sw.colors.neutral500
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    fontWeight = if (row.tone == BalanceTone.SETTLED) {
+                        FontWeight.Normal
+                    } else {
+                        FontWeight.Medium
+                    }
+                )
+            }
+        }
+        item {
+            FadeDivider()
+            Text(
+                stringResource(R.string.who_owes_whom),
+                fontSize = 12.sp,
+                color = Sw.colors.neutral400,
+                modifier = Modifier.padding(top = 10.dp)
+            )
+        }
+        if (balances.debts.isEmpty()) {
+            item {
+                Text(
+                    stringResource(R.string.everyone_settled),
+                    fontSize = 13.sp,
+                    color = Sw.colors.neutral500
+                )
+            }
+        }
+        items(balances.debts, key = { "debt-${it.from}-${it.to}" }) { debt ->
+            Row(
+                Modifier.heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(debt.line, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                debt.remindLabel?.let {
+                    AccentOutlineButton(
+                        it,
+                        onClick = { onRemind(debt.from) },
+                        enabled = debt.canRemind,
+                        icon = R.drawable.ic_bell
+                    )
+                }
+            }
         }
     }
 }
+
+/** For UI tests. */
+const val BALANCES_SHEET = "balances_sheet"
 
 @Composable
 private fun JackpotBannerCard(banner: JackpotBanner, onClick: () -> Unit) {

@@ -38,6 +38,50 @@ object Ledger {
             }
         }
 
+    /** [from] owes [to] [amount] in a group. */
+    data class Debt(val from: String, val to: String, val amount: Double)
+
+    /**
+     * Who owes whom, from every unpaid share. Debts between the same two people are netted, so
+     * each pair has at most one line. Largest first.
+     */
+    fun debts(group: Group): List<Debt> {
+        val owed = mutableMapOf<Pair<String, String>, Double>()
+        group.messages.filterIsInstance<Message.Expense>().forEach { e ->
+            e.participants
+                .filter { it != e.payer && it !in e.paid }
+                .forEach { p ->
+                    val key = p to e.payer
+                    owed[key] = (owed[key] ?: 0.0) + share(e, p)
+                }
+        }
+        return owed.keys
+            .map { (a, b) -> if (a < b) a to b else b to a }
+            .distinct()
+            .mapNotNull { (a, b) ->
+                val net = (owed[a to b] ?: 0.0) - (owed[b to a] ?: 0.0)
+                when {
+                    net > 0.005 -> Debt(a, b, net)
+                    net < -0.005 -> Debt(b, a, -net)
+                    else -> null
+                }
+            }
+            .sortedByDescending { it.amount }
+    }
+
+    /**
+     * Each person's net position: positive is owed to them, negative they owe. Every member is
+     * listed, also when settled, and so is anyone on a bill who has left the group.
+     */
+    fun balances(group: Group): Map<String, Double> {
+        val net = group.members.associateWith { 0.0 }.toMutableMap()
+        debts(group).forEach { d ->
+            net[d.from] = (net[d.from] ?: 0.0) - d.amount
+            net[d.to] = (net[d.to] ?: 0.0) + d.amount
+        }
+        return net
+    }
+
     fun unpaidByMe(group: Group, me: String): List<Message.Expense> = group.messages
         .filterIsInstance<Message.Expense>()
         .filter { it.payer != me && me in it.participants && me !in it.paid }

@@ -6,9 +6,12 @@ import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.data.remote.ExpenseRecord
+import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
+import com.example.splendit.data.remote.ProfileChangeRecord
+import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.UserRecord
 import com.example.splendit.data.sync.Backoff
 import com.example.splendit.data.sync.FixedConnectivity
@@ -25,6 +28,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -547,5 +551,230 @@ class OfflineGroupRepositoryTest {
         runCurrent()
 
         assertEquals(1, remote.records.values.count { it is MessageRecord })
+    }
+
+    // Editing a group, reminders and the profile
+
+    private fun OfflineGroupRepository.notes() =
+        g1().messages.filterIsInstance<Message.System>().drop(2)
+
+    @Test
+    fun adminsEdit_showsAtOnceAsPending_andTheServerAppliesIt() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn(user = sofie)
+        scheduler.online = false
+
+        repo.updateGroup("g1", "Roskilde 2027", "Tent, food and beer", listOf("u2", "u3"))
+        runCurrent()
+
+        // Usable offline: the group shows the edit straight away, each change marked Pending.
+        with(repo.g1()) {
+            assertEquals("Roskilde 2027", name)
+            assertEquals("Tent, food and beer", description)
+            assertEquals(listOf("u2", "u3"), members)
+        }
+        assertEquals(
+            listOf(
+                "You renamed the group to “Roskilde 2027”",
+                "You changed the description: Tent, food and beer",
+                "You removed Peter"
+            ),
+            repo.notes().map { it.text }
+        )
+        assertTrue(repo.notes().all { it.sync == SyncStatus.PENDING })
+        assertEquals("Roskilde 2026", (remote.records.getValue("g1") as GroupRecord).name)
+
+        scheduler.online = true
+        scheduler.syncNow()
+        runCurrent()
+
+        val onServer = remote.records.getValue("g1") as GroupRecord
+        assertEquals("Roskilde 2027", onServer.name)
+        assertEquals(listOf("u2", "u3"), onServer.members)
+        assertEquals("Roskilde 2027", repo.g1().name)
+        assertTrue(repo.notes().all { it.sync == SyncStatus.SYNCED })
+        assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    @Test
+    fun addingSomeone_putsThemInTheGroup() = runTest {
+        remote.storeQuietly(trip.copy(members = listOf("u1", "u2")))
+        val repo = signedIn(user = sofie)
+
+        repo.updateGroup("g1", trip.name, trip.description, listOf("u1", "u2", "u3"))
+        runCurrent()
+
+        assertEquals(
+            listOf("u1", "u2", "u3"),
+            (remote.records.getValue("g1") as GroupRecord).members
+        )
+        assertEquals("You added Mads", repo.notes().single().text)
+    }
+
+    @Test
+    fun refusedEdit_isShownAsFailed_andTheGroupKeepsWhatTheServerHas() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn(user = sofie)
+        remote.rejectWith = 400
+
+        repo.updateGroup("g1", "Renamed", trip.description, trip.members)
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertEquals("Roskilde 2026", repo.g1().name)
+        val note = repo.notes().single()
+        assertEquals(SyncStatus.FAILED, note.sync)
+
+        remote.rejectWith = null
+        repo.retry(note.id)
+        runCurrent()
+
+        assertEquals("Renamed", repo.g1().name)
+        assertEquals(SyncStatus.SYNCED, repo.notes().single().sync)
+    }
+
+    @Test
+    fun onlyTheAdminCanEdit() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+
+        repo.updateGroup("g1", "Mine now", "", listOf("u1"))
+        runCurrent()
+
+        assertTrue(db.outboxEntries().isEmpty())
+        assertEquals(0, remote.createCalls)
+        assertEquals("Roskilde 2026", repo.g1().name)
+    }
+
+    @Test
+    fun anotherAdminsEdit_isAppliedLiveAndNotified() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+
+        remote.push(
+            GroupChangeRecord("c1", "g1", "u2", GroupChangeRecord.KIND_NAME, "Lisbon", "", 3_000)
+        )
+        runCurrent()
+
+        assertEquals("Lisbon", repo.g1().name)
+        assertEquals("Sofie renamed the group to “Lisbon”", repo.notes().single().text)
+        assertEquals(
+            GroupEvent.GroupChanged("g1", "Roskilde 2026", "Sofie renamed the group to “Lisbon”"),
+            events.single()
+        )
+    }
+
+    @Test
+    fun beingRemoved_dropsTheGroupAndSaysWho() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+
+        remote.push(
+            GroupChangeRecord(
+                "c1",
+                "g1",
+                "u2",
+                GroupChangeRecord.KIND_REMOVE,
+                "Peter Hansen",
+                "u1",
+                3_000
+            )
+        )
+        runCurrent()
+
+        assertNull(repo.group("g1"))
+        assertEquals(GroupEvent.RemovedFromGroup("g1", "Roskilde 2026", "Sofie"), events.single())
+    }
+
+    @Test
+    fun reminder_isQueuedWhileOffline_andTheDebtorIsNotified() = runTest {
+        remote.storeQuietly(trip)
+        // Sofie paid 450 for three: Peter and Mads owe her 150 each.
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val repo = signedIn(user = sofie)
+        remote.offline = true
+
+        repo.remind("g1", "u1")
+        runCurrent()
+
+        val note = repo.notes().single()
+        assertEquals("You reminded Peter to pay you 150 kr", note.text)
+        assertEquals(SyncStatus.PENDING, note.sync)
+        assertTrue(repo.g1().reminded.containsKey("u1"))
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val sent = remote.records.values.filterIsInstance<ReminderRecord>().single()
+        assertEquals(15_000L, sent.amountOre)
+        assertEquals("u1", sent.to)
+        assertEquals(SyncStatus.SYNCED, repo.notes().single().sync)
+        assertEquals(listOf(listOf("Reminder to Peter · 150 kr")), notices)
+    }
+
+    @Test
+    fun receivedReminder_isNotified_andNothingOwedMeansNoReminder() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val repo = signedIn()
+
+        remote.push(ReminderRecord("r1", "g1", "u2", "u1", 15_000, 3_000))
+        runCurrent()
+
+        assertEquals(GroupEvent.Reminder("g1", "Roskilde 2026", "Sofie", "150 kr"), events.single())
+        assertEquals("Sofie reminded you to pay 150 kr", repo.notes().single().text)
+
+        // Peter owes Mads nothing, so there is nothing to remind him of.
+        repo.remind("g1", "u3")
+        runCurrent()
+        assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    @Test
+    fun profileChange_showsAtOnce_andReachesTheServer() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        assertEquals("Peter Hansen", repo.profile.value.name)
+        remote.offline = true
+
+        repo.updateProfile("Peter H. Jensen", "+4512121212")
+        runCurrent()
+
+        with(repo.profile.value) {
+            assertEquals("Peter H. Jensen", name)
+            assertEquals("+4512121212", phone)
+            assertEquals(SyncStatus.PENDING, sync)
+        }
+        assertEquals("Peter", repo.person("u1").shortName)
+        assertEquals("Peter H. Jensen", repo.person("u1").fullName)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertEquals("Peter H. Jensen", remote.users.single { it.id == "u1" }.name)
+        assertEquals(SyncStatus.SYNCED, repo.profile.value.sync)
+        assertNull(repo.profile.value.changeId)
+        assertEquals(1, remote.records.values.count { it is ProfileChangeRecord })
+    }
+
+    @Test
+    fun refusedProfileChange_isFailed_andCanBeRetried() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        // e.g. someone else already has that phone number
+        remote.rejectWith = 400
+
+        repo.updateProfile("Peter Hansen", "+4520000002")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val failed = repo.profile.value
+        assertEquals(SyncStatus.FAILED, failed.sync)
+        assertEquals("a refusal is not retried automatically", 1, remote.createCalls)
+
+        remote.rejectWith = null
+        repo.retry(failed.changeId!!)
+        runCurrent()
+
+        assertEquals(SyncStatus.SYNCED, repo.profile.value.sync)
+        assertFalse(db.outboxEntries().any())
     }
 }
