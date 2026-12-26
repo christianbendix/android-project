@@ -58,7 +58,7 @@ recreated) with all their expenses, payments and messages.
 | 4 | Emulator 1 | **Expense** → *Dinner*, 450, *When was it?* stays **Today** (tap it to pick yesterday if you like; later days can't be picked), everyone in, **Already paid — split it** (you are picked as the payer) → **Send requests** → **Confirm & send requests**. | The bill appears for everyone at once. |
 | 4b | Emulator 1 | **Edit** on the bill → amount 480 → **Save changes**. | The bill shows 480 kr. Emulators 2 and 3 are notified "*‹you› changed Dinner*", and their share is 160 kr. |
 | 5 | Emulators 2, 3 | — | Notification "*‹you› added Dinner. Your share is 150 kr.*" The group says "You owe ‹you› 150 kr". (After step 4b: 160 kr; once someone has paid, **Edit** is gone: a paid bill can't change.) |
-| 6 | Emulators 2, 3 | **Pay 160 kr** on the bill. | Emulator 1 is notified "*Sofie paid you 160 kr*", then Mads; both payments are listed above the bill (newest first) and the balance drops to 0 ("Everyone is settled up"). |
+| 6 | Emulators 2, 3 | **Pay 160 kr** on the bill. | On emulator 1 both payments are listed above the bill (newest first) and the balance drops to 0 ("Everyone is settled up"). Payments are not notified (FR-05). |
 
 ### If something goes wrong
 

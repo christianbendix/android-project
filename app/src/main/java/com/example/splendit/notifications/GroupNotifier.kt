@@ -29,13 +29,20 @@ class GroupNotifier(private val context: Context) {
     ) {
         GROUPS("groups", R.string.channel_groups, R.string.channel_groups_desc),
         EXPENSES("expenses", R.string.channel_expenses, R.string.channel_expenses_desc),
-        PAYMENTS("payments", R.string.channel_payments, R.string.channel_payments_desc),
-        REMINDERS("reminders", R.string.channel_reminders, R.string.channel_reminders_desc)
+        EXPENSE_CHANGES(
+            "expense_changes",
+            R.string.channel_expense_changes,
+            R.string.channel_expense_changes_desc
+        ),
+        REMINDERS("reminders", R.string.channel_reminders, R.string.channel_reminders_desc),
+        WHEEL("wheel", R.string.channel_wheel, R.string.channel_wheel_desc)
     }
 
     fun createChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
+        // Payments are no longer notified (FR-05): remove the channel from before.
+        manager.deleteNotificationChannel("payments")
         Channel.entries.forEach {
             val channel = NotificationChannel(
                 it.id,
@@ -66,7 +73,7 @@ class GroupNotifier(private val context: Context) {
             )
 
             is GroupEvent.ExpenseChanged -> Triple(
-                Channel.EXPENSES,
+                Channel.EXPENSE_CHANGES,
                 event.groupName,
                 if (event.deleted) {
                     "${event.by} deleted ${event.title}"
@@ -75,13 +82,15 @@ class GroupNotifier(private val context: Context) {
                 }
             )
 
-            is GroupEvent.PaymentReceived -> Triple(
-                Channel.PAYMENTS,
+            is GroupEvent.WheelResult -> Triple(
+                Channel.WHEEL,
                 event.groupName,
-                "${event.from} paid you ${event.amount}"
+                if (event.payer == "You") {
+                    "The wheel picked you to pay ${event.title} (${event.amount})"
+                } else {
+                    "The wheel picked ${event.payer} to pay ${event.title} (${event.amount})"
+                }
             )
-
-            is GroupEvent.GroupChanged -> Triple(Channel.GROUPS, event.groupName, event.text)
 
             is GroupEvent.RemovedFromGroup -> Triple(
                 Channel.GROUPS,

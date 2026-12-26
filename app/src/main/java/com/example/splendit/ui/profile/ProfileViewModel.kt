@@ -30,7 +30,8 @@ import kotlinx.coroutines.launch
 /** The "Edit profile" form while it is open. */
 data class ProfileEditor(val name: String, val phone: String, @StringRes val error: Int? = null)
 
-enum class NotificationKind { EXPENSES, PAYMENTS, GROUPS, REMINDERS }
+/** FR-01-C: the four notification types the user can switch off. */
+enum class NotificationKind { NEW_EXPENSE, EXPENSE_CHANGED, REMINDERS, WHEEL }
 
 data class ProfileUiState(
     val name: String,
@@ -114,10 +115,10 @@ class ProfileViewModel(
         viewModelScope.launch {
             notificationSettings.update {
                 when (kind) {
-                    NotificationKind.EXPENSES -> it.copy(expenses = on)
-                    NotificationKind.PAYMENTS -> it.copy(payments = on)
-                    NotificationKind.GROUPS -> it.copy(groups = on)
+                    NotificationKind.NEW_EXPENSE -> it.copy(newExpense = on)
+                    NotificationKind.EXPENSE_CHANGED -> it.copy(expenseChanged = on)
                     NotificationKind.REMINDERS -> it.copy(reminders = on)
+                    NotificationKind.WHEEL -> it.copy(wheel = on)
                 }
             }
         }
