@@ -119,9 +119,14 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   three-emulator run-through.
 - **Notifications** — `GroupNotifier` turns `GroupRepository.events` (changes
   by other members) into local notifications; tapping one opens the group via
-  `MainActivity` → `SplitwheelApp(openGroupId)`. `AppContainer` drops events
-  the user switched off in Profile (`NotificationSettings`, stored on the phone).
-  Sync notices use their own "Sync" channel (`AndroidSyncNotifier`) and can't
+  `MainActivity` → `SplitwheelApp(openGroupId)`. `GroupEvent` holds only what
+  FR-05 notifies: a new expense that includes me, an expense I'm on changed or
+  deleted, a reminder, the wheel's result, and me added to or removed from a
+  group. Payments and other group edits are not events; they show in the group
+  and on Activity. Profile has exactly the four FR-01-C switches (new expense,
+  expense changed, reminder, wheel; `NotificationSettings`, stored on the
+  phone), and `AppContainer` drops the events switched off. Added/removed have no
+  switch. A new event type needs a switch or a reason it has none. Sync notices use their own "Sync" channel (`AndroidSyncNotifier`) and can't
   be switched off: they are request status feedback.
 - **Reliability tests** — JVM: `OfflineGroupRepositoryTest`,
   `OutboxSyncerTest`, `BackoffTest` and `SyncStatusViewModelTest` run on virtual

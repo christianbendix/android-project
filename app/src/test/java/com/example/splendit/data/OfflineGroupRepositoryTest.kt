@@ -228,7 +228,7 @@ class OfflineGroupRepositoryTest {
     }
 
     @Test
-    fun theMemberIPaidFor_payingMeIsNotified() = runTest {
+    fun theMemberIPaidFor_payingMeShowsAtOnce_butIsNoNotification() = runTest {
         remote.storeQuietly(trip)
         remote.storeQuietly(expense("e1", by = "u1"))
         val repo = signedIn()
@@ -240,10 +240,9 @@ class OfflineGroupRepositoryTest {
         assertEquals(150.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
         val shown = repo.g1().messages.last() as Message.Payment
         assertEquals(Triple("u2", "u1", 150.0), Triple(shown.from, shown.to, shown.amount))
-        assertEquals(
-            listOf(GroupEvent.PaymentReceived("g1", "Roskilde 2026", "Sofie", "150 kr")),
-            events
-        )
+        // FR-05 doesn't list payments: they show in the group and on Activity.
+        assertTrue(events.isEmpty())
+        assertEquals(1, repo.g1().unread)
     }
 
     @Test
@@ -895,7 +894,7 @@ class OfflineGroupRepositoryTest {
     }
 
     @Test
-    fun anotherAdminsEdit_isAppliedLiveAndNotified() = runTest {
+    fun anotherAdminsEdit_isAppliedLive_butIsNoNotification() = runTest {
         remote.storeQuietly(trip)
         val repo = signedIn()
 
@@ -906,10 +905,7 @@ class OfflineGroupRepositoryTest {
 
         assertEquals("Lisbon", repo.g1().name)
         assertEquals("Sofie renamed the group to “Lisbon”", repo.notes().single().text)
-        assertEquals(
-            GroupEvent.GroupChanged("g1", "Roskilde 2026", "Sofie renamed the group to “Lisbon”"),
-            events.single()
-        )
+        assertTrue(events.isEmpty())
     }
 
     @Test

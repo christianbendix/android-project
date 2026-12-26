@@ -244,10 +244,10 @@ private fun NotificationSettingsCard(
 ) {
     val n = state.notifications
     val rows = listOf(
-        Triple(NotificationKind.EXPENSES, R.string.notify_expenses, n.expenses),
-        Triple(NotificationKind.PAYMENTS, R.string.notify_payments, n.payments),
-        Triple(NotificationKind.GROUPS, R.string.notify_groups, n.groups),
-        Triple(NotificationKind.REMINDERS, R.string.notify_reminders, n.reminders)
+        Triple(NotificationKind.NEW_EXPENSE, R.string.notify_new_expense, n.newExpense),
+        Triple(NotificationKind.EXPENSE_CHANGED, R.string.notify_expense_changed, n.expenseChanged),
+        Triple(NotificationKind.REMINDERS, R.string.notify_reminders, n.reminders),
+        Triple(NotificationKind.WHEEL, R.string.notify_wheel, n.wheel)
     )
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.notifications), style = MaterialTheme.typography.titleMedium)
@@ -277,6 +277,12 @@ private fun NotificationSettingsCard(
                 }
             }
         }
+        Text(
+            stringResource(R.string.notify_always),
+            fontSize = 12.sp,
+            color = Sw.colors.neutral500,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
     }
 }
 

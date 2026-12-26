@@ -1,5 +1,10 @@
 package com.example.splendit.data
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -7,31 +12,44 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** FR-01-C: four notification types, each switched off on its own; FR-05's others always on. */
 class NotificationSettingsTest {
     private val expense = GroupEvent.NewExpense("g1", "Trip", "Sofie", "Pizza", "100 kr")
-    private val payment = GroupEvent.PaymentReceived("g1", "Trip", "Sofie", "100 kr")
-    private val added = GroupEvent.AddedToGroup("g1", "Trip", "Sofie")
-    private val changed = GroupEvent.GroupChanged("g1", "Trip", "Sofie added Mads")
-    private val removed = GroupEvent.RemovedFromGroup("g1", "Trip", "Sofie")
+    private val changed = GroupEvent.ExpenseChanged("g1", "Trip", "Sofie", "Pizza", false)
+    private val deleted = GroupEvent.ExpenseChanged("g1", "Trip", "Sofie", "Pizza", true)
     private val reminder = GroupEvent.Reminder("g1", "Trip", "Sofie", "100 kr")
-    private val all = listOf(expense, payment, added, changed, removed, reminder)
+    private val wheel = GroupEvent.WheelResult("g1", "Trip", "Mads", "Pizza", "300 kr")
+    private val added = GroupEvent.AddedToGroup("g1", "Trip", "Sofie")
+    private val removed = GroupEvent.RemovedFromGroup("g1", "Trip", "Sofie")
+    private val all = listOf(expense, changed, deleted, reminder, wheel, added, removed)
+
+    private fun allowed(s: NotificationSettings) = all.filter(s::allows)
 
     @Test
     fun everythingIsOnByDefault() {
-        assertTrue(all.all(NotificationSettings()::allows))
+        assertEquals(all, allowed(NotificationSettings()))
     }
 
     @Test
-    fun eachSwitchOnlySilencesItsOwnKind() {
-        fun allowed(s: NotificationSettings) = all.filter(s::allows)
-
-        assertEquals(all - expense, allowed(NotificationSettings(expenses = false)))
-        assertEquals(all - payment, allowed(NotificationSettings(payments = false)))
+    fun eachSwitchOnlySilencesItsOwnType() {
+        assertEquals(all - expense, allowed(NotificationSettings(newExpense = false)))
         assertEquals(
-            listOf(expense, payment, reminder),
-            allowed(NotificationSettings(groups = false))
+            all - changed - deleted,
+            allowed(NotificationSettings(expenseChanged = false))
         )
         assertEquals(all - reminder, allowed(NotificationSettings(reminders = false)))
+        assertEquals(all - wheel, allowed(NotificationSettings(wheel = false)))
+    }
+
+    @Test
+    fun beingAddedOrRemoved_isAlwaysTold() {
+        val off = NotificationSettings(
+            newExpense = false,
+            expenseChanged = false,
+            reminders = false,
+            wheel = false
+        )
+        assertEquals(listOf(added, removed), allowed(off))
     }
 
     @Test
@@ -41,6 +59,27 @@ class NotificationSettingsTest {
         store.update { it.copy(reminders = false) }
 
         assertFalse(store.settings.first().reminders)
-        assertTrue(store.settings.first().expenses)
+        assertTrue(store.settings.first().newExpense)
+    }
+
+    @Test
+    fun onThePhone_eachTypeIsSavedApart_andAnOldNewExpensesSwitchIsKept() = runTest {
+        val dir = Files.createTempDirectory("settings").toFile()
+        val dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            File(dir, "settings.preferences_pb")
+        }
+        // Saved before the four types: new expenses and payments off.
+        dataStore.edit {
+            it[booleanPreferencesKey("notify_expenses")] = false
+            it[booleanPreferencesKey("notify_payments")] = false
+        }
+        val store = DataStoreNotificationSettings(dataStore)
+
+        assertEquals(NotificationSettings(newExpense = false), store.settings.first())
+
+        store.update { it.copy(wheel = false, newExpense = true) }
+
+        assertEquals(NotificationSettings(wheel = false), store.settings.first())
+        dir.deleteRecursively()
     }
 }
