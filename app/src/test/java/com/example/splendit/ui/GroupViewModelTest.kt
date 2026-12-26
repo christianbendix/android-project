@@ -127,26 +127,6 @@ class GroupViewModelTest {
     }
 
     @Test
-    fun highCardRevealsOneByOneAndLowestCardPays() = runTest {
-        val (_, vm) = setUp("g2")
-        vm.fillDraft(PayMethod.CARD)
-        vm.startGame()
-        vm.play()
-        assertEquals(0, vm.uiState.value.game!!.cards.count { it.card != null })
-
-        advanceTimeBy(GroupViewModel.CARD_MILLIS + 1)
-        runCurrent()
-        assertEquals(1, vm.uiState.value.game!!.cards.count { it.card != null })
-
-        advanceTimeBy(GroupViewModel.CARD_MILLIS * 5)
-        runCurrent()
-        val game = vm.uiState.value.game!!
-        assertEquals(GamePhase.DONE, game.phase)
-        val lowest = game.cards.minBy { it.card!!.value }
-        assertTrue(lowest.loser)
-    }
-
-    @Test
     fun closingTheGameReturnsToTheSheetAndStopsTheSpin() = runTest {
         val (_, vm) = setUp("g2")
         vm.fillDraft(PayMethod.WHEEL)

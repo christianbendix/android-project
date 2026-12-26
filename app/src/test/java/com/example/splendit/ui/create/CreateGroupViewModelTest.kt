@@ -8,7 +8,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -66,7 +65,6 @@ class CreateGroupViewModelTest {
         val g = repo.group(id)!!
         assertEquals("Tent and food", g.description)
         assertEquals(listOf(ME, "sofie"), g.members)
-        assertNull(g.jackpot)
     }
 
     @Test
@@ -95,20 +93,16 @@ class CreateGroupViewModelTest {
     }
 
     @Test
-    fun create_savesGroupWithJackpotGoal_andResetsForm() = runTest {
+    fun create_savesGroup_andResetsForm() = runTest {
         vm.onNameChange("Cabin weekend")
         vm.toggleFriend("mads")
-        vm.toggleJackpot()
-        vm.onGoalChange(1000.0)
 
         val id = vm.create()
 
         assertNotNull(id)
         val g = repo.group(id!!)!!
         assertEquals(listOf(ME, "mads"), g.members)
-        assertEquals(1000.0, g.jackpot!!.goal, 0.0)
         assertEquals("", vm.uiState.value.name)
         assertEquals(emptyList<String>(), vm.uiState.value.selected)
-        assertFalse(vm.uiState.value.jackpot)
     }
 }

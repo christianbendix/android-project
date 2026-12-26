@@ -39,9 +39,7 @@ data class GameState(
     val fractions: Map<String, Double>,
     val phase: GamePhase,
     val rotation: Float = 0f,
-    val winner: String? = null,
-    val cards: Map<String, PlayingCard> = emptyMap(),
-    val revealed: Int = 0
+    val winner: String? = null
 ) {
     val participants: List<String> get() = draft.participants
 }
@@ -197,11 +195,7 @@ class GroupViewModel(
     }
 
     fun play() {
-        when (game.value?.type) {
-            PayMethod.WHEEL -> spin()
-            PayMethod.CARD -> deal()
-            else -> Unit
-        }
+        if (game.value?.type == PayMethod.WHEEL) spin()
     }
 
     private fun spin() {
@@ -214,26 +208,6 @@ class GroupViewModel(
             g.copy(phase = GamePhase.BUSY, rotation = rotation, winner = g.participants[index])
         gameJob = viewModelScope.launch {
             delay(SPIN_MILLIS)
-            game.update { it?.copy(phase = GamePhase.DONE) }
-        }
-    }
-
-    private fun deal() {
-        val g = game.value ?: return
-        if (g.phase != GamePhase.READY) return
-        val deck = (2..14).shuffled(random)
-        val cards = g.participants.mapIndexed { i, id ->
-            id to PlayingCard(deck[i], "♠♥♦♣"[random.nextInt(4)])
-        }.toMap()
-        // Lowest card pays.
-        val loser = g.participants.minBy { cards.getValue(it).value }
-        game.value = g.copy(phase = GamePhase.BUSY, cards = cards, revealed = 0, winner = loser)
-        gameJob = viewModelScope.launch {
-            repeat(g.participants.size) {
-                delay(CARD_MILLIS)
-                game.update { it?.copy(revealed = it.revealed + 1) }
-            }
-            delay(CARD_MILLIS)
             game.update { it?.copy(phase = GamePhase.DONE) }
         }
     }
@@ -273,7 +247,6 @@ class GroupViewModel(
         val oweTo = owing.map {
             repository.person(it.payer).shortName
         }.distinct().joinToString(" & ")
-        val jp = g.jackpot
         return GroupUiState(
             found = true,
             isAdmin = g.createdBy == me,
@@ -294,18 +267,6 @@ class GroupViewModel(
                 else -> BalanceTone.SETTLED
             },
             settleLabel = if (owing.isNotEmpty()) "Settle ${fmt(b)}" else null,
-            jackpot = jp?.let {
-                JackpotBanner(
-                    label = "${fmt(minOf(it.pool, it.goal))} / ${fmt(it.goal)}",
-                    progress = (it.pool / it.goal).toFloat().coerceIn(0f, 1f),
-                    subtitle = if (it.isFull) {
-                        "Pot is full — tap to get ready for the spin"
-                    } else {
-                        "${(it.rate * 100).roundToInt()}% cashback from every settled share"
-                    },
-                    full = it.isFull
-                )
-            },
             items = chatItems(g),
             chatText = text,
             sheet = if (sh.open && sh.draft != null) sheetState(g, sh.draft) else null,
@@ -465,16 +426,8 @@ class GroupViewModel(
                 "${fmt(sum * amount)} of ${fmt(amount)} assigned"
             },
             splitBalanced = abs(sum - 1) < 0.001,
-            cashbackHint = g.jackpot?.let {
-                if (amount > 0 && n > 0) {
-                    "${fmt(amount / n * it.rate)} cashback per share goes to the jackpot"
-                } else {
-                    "10% cashback per share goes to the jackpot"
-                }
-            },
             continueLabel = when (d.method) {
                 PayMethod.WHEEL -> "Go to the wheel"
-                PayMethod.CARD -> "Deal the cards"
                 PayMethod.EVEN -> if (d.paidBy == me) "Send requests" else "Add the bill"
             },
             canContinue = d.isValid
@@ -515,13 +468,6 @@ class GroupViewModel(
                 "${fmt(total)} $how"
             } else {
                 "${fmt(total)} — the rest send their share"
-            },
-            cards = gm.participants.mapIndexed { i, id ->
-                CardUi(
-                    name = name(id),
-                    card = gm.cards[id]?.takeIf { i < gm.revealed },
-                    loser = gm.phase == GamePhase.DONE && id == gm.winner
-                )
             },
             owes = gm.participants.filter { it != gm.winner }.map { id ->
                 OweLine(
@@ -581,7 +527,6 @@ class GroupViewModel(
 
     companion object {
         const val SPIN_MILLIS = 4_800L
-        const val CARD_MILLIS = 420L
 
         /** After a reminder, the Remind button rests this long so nobody is spammed. */
         const val REMIND_AGAIN_MILLIS = 12 * 60 * 60 * 1_000L

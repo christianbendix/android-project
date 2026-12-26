@@ -3,7 +3,6 @@ package com.example.splendit.ui.create
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -117,7 +115,6 @@ fun CreateGroupScreen(
             }
             if (state.selected.isNotEmpty()) SelectedChips(state, viewModel::remove)
             InviteSection(state, viewModel)
-            JackpotCard(state, viewModel)
         }
         BottomBar(state, viewModel, onCreated)
     }
@@ -305,117 +302,6 @@ private fun InviteSection(state: CreateGroupUiState, viewModel: CreateGroupViewM
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun JackpotCard(state: CreateGroupUiState, viewModel: CreateGroupViewModel) {
-    val bg = if (state.jackpot) {
-        Brush.linearGradient(listOf(Sw.colors.accent800, MaterialTheme.colorScheme.surface))
-    } else {
-        Brush.linearGradient(
-            listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surface)
-        )
-    }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .shadow(1.dp, RoundedCornerShape(18.dp))
-            .clip(RoundedCornerShape(18.dp))
-            .background(bg)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            Modifier.clickable(onClick = viewModel::toggleJackpot),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            StarBadge()
-            Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.jackpot_pool),
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    stringResource(R.string.jackpot_pool_sub),
-                    fontSize = 12.sp,
-                    color = Sw.colors.neutral500
-                )
-            }
-            Toggle(state.jackpot)
-        }
-        if (state.jackpot) {
-            Text(
-                stringResource(R.string.jackpot_explainer),
-                fontSize = 12.5.sp,
-                lineHeight = 19.sp,
-                color = Sw.colors.neutral400
-            )
-            Text(stringResource(R.string.pot_size), fontSize = 12.sp, color = Sw.colors.neutral400)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                viewModel.goalOptions.forEach { goal ->
-                    val on = state.goal == goal
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (on) Sw.colors.accent800 else MaterialTheme.colorScheme.surface
-                            )
-                            .border(
-                                1.dp,
-                                if (on) Sw.colors.accent400 else Sw.colors.neutral800,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { viewModel.onGoalChange(goal) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            viewModel.format(goal),
-                            fontSize = 13.sp,
-                            color = if (on) Sw.colors.accent200 else Sw.colors.neutral300
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun StarBadge(size: Int = 38) {
-    Box(
-        Modifier
-            .size(size.dp)
-            .clip(RoundedCornerShape((size / 3).dp))
-            .background(Sw.colors.accent400),
-        contentAlignment = Alignment.Center
-    ) {
-        Text("★", fontSize = (size / 2).sp, color = MaterialTheme.colorScheme.surface)
-    }
-}
-
-@Composable
-private fun Toggle(on: Boolean) {
-    val knob by animateDpAsState(if (on) 18.dp else 0.dp, label = "knob")
-    Box(
-        Modifier
-            .size(44.dp, 26.dp)
-            .clip(CircleShape)
-            .background(if (on) Sw.colors.accent400 else Sw.colors.neutral700)
-            .padding(3.dp)
-    ) {
-        Box(
-            Modifier
-                .offset(x = knob)
-                .size(20.dp)
-                .shadow(1.dp, CircleShape)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface)
-        )
     }
 }
 

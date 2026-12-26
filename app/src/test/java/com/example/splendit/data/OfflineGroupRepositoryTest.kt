@@ -163,7 +163,7 @@ class OfflineGroupRepositoryTest {
     @Test
     fun myOwnWrites_areNotNotifiedWhenTheServerEchoesThem() = runTest {
         val repo = signedIn()
-        val id = repo.createGroup("Padel", "", null, listOf("u2"), jackpotGoal = null)
+        val id = repo.createGroup("Padel", "", null, listOf("u2"))
         repo.postExpense("g1", "x", 1.0, "u1", PayMethod.EVEN, listOf("u1", "u2"), null)
         runCurrent()
 

@@ -1,7 +1,5 @@
 package com.example.splendit.domain
 
-import kotlin.math.pow
-
 /** Wheel maths. Angles are degrees clockwise from 12 o'clock, where the pointer sits. */
 object Wheel {
     data class Segment(val id: String, val startAngle: Float, val sweep: Float)
@@ -36,7 +34,4 @@ object Wheel {
             segment.startAngle + segment.sweep / 2 + (jitter * segment.sweep * 0.7).toFloat()
         return base - (base % 360) + 360 * 7 + (360 - centre)
     }
-
-    /** Jackpot odds: rating squared, so faster payers get noticeably bigger slices. */
-    fun jackpotWeights(ratings: List<Double>): List<Double> = ratings.map { it.pow(2) }
 }

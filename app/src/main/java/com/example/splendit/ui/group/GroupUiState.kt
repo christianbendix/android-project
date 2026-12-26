@@ -57,13 +57,6 @@ sealed interface ChatItem {
 
 enum class BalanceTone { OWE, OWED, SETTLED }
 
-data class JackpotBanner(
-    val label: String,
-    val progress: Float,
-    val subtitle: String,
-    val full: Boolean
-)
-
 data class SplitRow(
     val id: String,
     val initials: String,
@@ -96,7 +89,6 @@ data class ExpenseSheetUiState(
     val unitLabel: String,
     val splitSummary: String,
     val splitBalanced: Boolean,
-    val cashbackHint: String?,
     val continueLabel: String,
     val canContinue: Boolean
 ) {
@@ -105,19 +97,6 @@ data class ExpenseSheetUiState(
 }
 
 enum class GamePhase { READY, BUSY, DONE }
-
-data class PlayingCard(val value: Int, val suit: Char) {
-    val rank: String
-        get() = when (value) {
-            11 -> "J"
-            12 -> "Q"
-            13 -> "K"
-            14 -> "A"
-            else -> value.toString()
-        }
-}
-
-data class CardUi(val name: String, val card: PlayingCard?, val loser: Boolean)
 
 data class OweLine(val initials: String, val line: String, val amount: String)
 
@@ -139,7 +118,6 @@ data class GameUiState(
     val winnerInitials: String,
     val winnerLine: String,
     val winnerSubtitle: String,
-    val cards: List<CardUi>,
     val owes: List<OweLine>
 )
 
@@ -179,7 +157,6 @@ data class GroupUiState(
     val balanceText: String = "",
     val balanceTone: BalanceTone = BalanceTone.SETTLED,
     val settleLabel: String? = null,
-    val jackpot: JackpotBanner? = null,
     val items: List<ChatItem> = emptyList(),
     val chatText: String = "",
     val sheet: ExpenseSheetUiState? = null,

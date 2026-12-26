@@ -11,27 +11,12 @@ data class Person(
 /** How the payer of a bill is chosen. */
 enum class PayMethod(val label: String, val description: String) {
     WHEEL("Spin the wheel", "The wheel picks one person to pay it all"),
-    CARD("High card", "Everyone draws a card — lowest pays"),
     EVEN("Already paid — split it", "Pick who paid; the others send them their share")
 }
 
 enum class SplitMode { EQUAL, PERCENT, AMOUNT }
 
 enum class Currency(val code: String) { DKK("DKK"), EUR("EUR") }
-
-/**
- * A shared pot. Every settled share pays [rate] of itself into [pool]; when the pool reaches
- * [goal] the group spins a wheel weighted by each member's pay [ratings].
- */
-data class Jackpot(
-    val goal: Double,
-    val pool: Double,
-    val rate: Double = 0.1,
-    val ratings: Map<String, Double>
-) {
-    val isFull: Boolean get() = pool >= goal
-    fun ratingOf(personId: String): Double = ratings[personId] ?: 3.0
-}
 
 /**
  * Where a write the user made has got to. Everything that came from the server is [SYNCED];
@@ -93,7 +78,6 @@ data class Group(
     val updated: Long,
     val whenLabel: String,
     val unread: Int = 0,
-    val jackpot: Jackpot? = null,
     val messages: List<Message>,
     val sync: SyncStatus = SyncStatus.SYNCED,
     /** When I last reminded each member to pay me, in epoch millis. */

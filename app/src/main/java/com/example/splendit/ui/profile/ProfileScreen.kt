@@ -155,7 +155,6 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, actions
                     stringResource(R.string.friends),
                     Modifier.weight(1f)
                 )
-                Stat("★ ${state.rating}", stringResource(R.string.pay_rating), Modifier.weight(1f))
             }
         }
         item {
