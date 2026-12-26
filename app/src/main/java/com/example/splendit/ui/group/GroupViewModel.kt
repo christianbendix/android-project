@@ -11,6 +11,7 @@ import com.example.splendit.data.InMemorySeenSpins
 import com.example.splendit.data.SeenSpins
 import com.example.splendit.data.model.Currency
 import com.example.splendit.data.model.Group
+import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SpinStatus
@@ -18,6 +19,7 @@ import com.example.splendit.data.model.SplitMode
 import com.example.splendit.domain.ChatText
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.ExpenseDraft
+import com.example.splendit.domain.JackpotRules
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.ReminderLimit
 import com.example.splendit.domain.Wheel
@@ -309,6 +311,9 @@ class GroupViewModel(
 
     fun answerSpin(spinId: String, accept: Boolean) = repository.answerSpin(groupId, spinId, accept)
 
+    /** FR-07-E: I'm ready for the draw of the full jackpot. */
+    fun readyForJackpot() = repository.readyForJackpot(groupId)
+
     /**
      * FR-07: plays the wheel landing on the person the server drew for spin [spinId]. The same
      * stop on every phone; it can be watched again, never spun again.
@@ -321,12 +326,14 @@ class GroupViewModel(
         val index = spin.participants.indexOf(winner).takeIf { it >= 0 } ?: return
         seenSpins.markSeen(listOf(spinId))
         val weights = spin.weights
+        // FR-07-E: a jackpot win plays the same way; what each owes is the bill's split.
+        val type = if (e.method == PayMethod.JACKPOT) PayMethod.JACKPOT else PayMethod.WHEEL
         val draft = ExpenseDraft(
             me = me,
             title = spin.title,
             amount = decimalText(spin.total, 2),
             participants = spin.participants,
-            method = PayMethod.WHEEL,
+            method = type,
             split = if (spin.shares == null) SplitMode.EQUAL else SplitMode.PERCENT,
             custom = spin.shares,
             date = spin.date
@@ -334,10 +341,11 @@ class GroupViewModel(
         gameJob?.cancel()
         // Starts still, so the wheel visibly turns to the stored result.
         game.value = GameState(
-            type = PayMethod.WHEEL,
+            type = type,
             draft = draft,
             fractions = spin.participants.associateWith { id ->
-                spin.shares?.get(id) ?: (1.0 / spin.participants.size)
+                val shares = if (type == PayMethod.JACKPOT) e.shares else spin.shares
+                shares?.get(id) ?: (1.0 / spin.participants.size)
             },
             phase = GamePhase.BUSY,
             winner = winner,
@@ -420,7 +428,30 @@ class GroupViewModel(
             } else {
                 null
             },
-            game = gm?.let(::gameState)
+            game = gm?.let(::gameState),
+            jackpot = g.jackpot?.let { jackpotState(g, it) }
+        )
+    }
+
+    private fun jackpotState(g: Group, j: Jackpot): JackpotUiState {
+        val fmt = repository::format
+        val waiting = g.members.filter { it !in j.ready }
+        return JackpotUiState(
+            amounts = "${fmt(j.pot)} of ${fmt(j.max)}",
+            progress = if (j.max > 0) (j.pot / j.max).toFloat().coerceIn(0f, 1f) else 0f,
+            line = when {
+                !j.full ->
+                    "Each paid share adds ${JackpotRules.RATE_PERCENT}% until it's full"
+                waiting.isEmpty() -> "Everyone is ready · drawing the winner"
+                me in waiting -> "Full! The wheel spins when everyone is ready"
+                else ->
+                    "Full · ${j.ready.size} of ${g.members.size} ready · waiting for " +
+                        waiting.joinToString(", ") { name(it) }
+            },
+            mine = j.contributionOf(me).takeIf { it >= 0.005 }?.let { "You put in ${fmt(it)}" },
+            canReady = j.full && me in g.members && me !in j.ready,
+            sync = j.myReadySync,
+            retryId = j.myReadyId
         )
     }
 
@@ -549,6 +580,12 @@ class GroupViewModel(
 
             me !in m.participants -> "You are not on this bill"
 
+            // FR-07-E: nothing put in the pot, nothing to send.
+            m.method == PayMethod.JACKPOT && share < 0.005 -> {
+                doneLabel = "Nothing to pay"
+                "You put nothing in this pot"
+            }
+
             me in m.paid -> {
                 doneLabel = "Paid"
                 "You paid ${payer.shortName} ${fmt(share)}"
@@ -562,19 +599,24 @@ class GroupViewModel(
         return TransactionItem.Bill(
             id = m.id,
             addedBy = if (m.from == me) null else "Added by ${repository.person(m.from).shortName}",
-            method = if (m.method == PayMethod.WHEEL) "SPIN" else "SPLIT",
+            method = when (m.method) {
+                PayMethod.WHEEL -> "SPIN"
+                PayMethod.JACKPOT -> "JACKPOT"
+                PayMethod.EVEN -> "SPLIT"
+            },
             title = m.title,
             total = fmt(m.total),
             dateLabel = ExpenseDate.label(m.date, now),
             payerInitials = payer.initials,
-            payerLine = if (m.payer ==
-                me
-            ) {
-                "You pay the bill"
-            } else {
-                "${payer.shortName} pays the bill"
+            payerLine = when {
+                m.method == PayMethod.JACKPOT && m.payer == me -> "You won the jackpot"
+                m.method == PayMethod.JACKPOT -> "${payer.shortName} won the jackpot"
+                m.payer == me -> "You pay the bill"
+                else -> "${payer.shortName} pays the bill"
             },
-            shareLine = if (m.shares != null) {
+            shareLine = if (m.method == PayMethod.JACKPOT) {
+                "Each sends what they put in · yours ${fmt(share)}"
+            } else if (m.shares != null) {
                 "${m.participants.size} people · custom split · yours ${fmt(share)}"
             } else {
                 "${m.participants.size} people · ${fmt(share)} each"
@@ -695,6 +737,8 @@ class GroupViewModel(
             winnerLine = when {
                 gm.type == PayMethod.EVEN && gm.winner == me -> "You paid"
                 gm.type == PayMethod.EVEN -> "${winner?.shortName} paid"
+                gm.type == PayMethod.JACKPOT && gm.winner == me -> "You won the jackpot"
+                gm.type == PayMethod.JACKPOT -> "${winner?.shortName} won the jackpot"
                 gm.winner == me -> "You pay the bill"
                 else -> "${winner?.shortName} pays the bill"
             },
@@ -705,12 +749,17 @@ class GroupViewModel(
                     "split ${gm.participants.size} ways"
                 }
                 "${fmt(total)} $how"
+            } else if (gm.type == PayMethod.JACKPOT) {
+                "${fmt(total)} · everyone sends what they put in"
             } else {
                 "${fmt(total)} — the rest send their share"
             },
             wheelWeights = gm.weights,
             replay = gm.spinId != null,
-            owes = gm.participants.filter { it != gm.winner }.map { id ->
+            // Nobody sends 0 kr: in a jackpot, some put nothing in.
+            owes = gm.participants.filter {
+                it != gm.winner && (gm.fractions[it] ?: 0.0) * total >= 0.005
+            }.map { id ->
                 OweLine(
                     initials = repository.person(id).initials,
                     line = "${if (id == me) "You send" else "${name(id)} sends"} to $winnerName",

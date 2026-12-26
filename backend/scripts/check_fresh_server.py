@@ -331,6 +331,171 @@ def spins(admin_pb):
     print("OK: bad spins are refused, and a share of 0 is never drawn.")
 
 
+def jackpot(admin_pb):
+    """FR-07 jackpot, 1796000000: the pot fills from paid shares, and the server draws it."""
+    oliver, emil = pid("oliver"), pid("emil")
+    o, e = login("oliver@example.com"), login("emil@example.com")
+    pot = pid("gpot")
+
+    def group():
+        status, body = admin_pb.request("GET", f"/api/collections/groups/records/{pot}")
+        assert status == 200, body
+        return body
+
+    def change(pb, by, key, amount_ore):
+        status, body = pb.request("POST", "/api/collections/group_changes/records", {
+            "id": pid(key), "group": pot, "by": by, "kind": "jackpot", "amount_ore": amount_ore,
+        })
+        return status, body
+
+    def bill(key, payer, amount_ore, method="even"):
+        pb = o if payer == oliver else e
+        return post(pb, "expenses", {
+            "id": pid(key), "group": pot, "creator": payer, "title": "Padel", "method": method,
+            "amount_ore": amount_ore, "payer": payer, "participants": [oliver, emil],
+        })
+
+    def pay(key, expense, payer, to, amount_ore):
+        pb = o if payer == oliver else e
+        return post(pb, "payments", {
+            "id": pid(key), "group": pot, "expense": pid(expense), "from": payer, "to": to,
+            "amount_ore": amount_ore,
+        })
+
+    def ready(pb, user, key, round_):
+        return post(pb, "jackpot_ready", {
+            "id": pid(key), "group": pot, "user": user, "round": round_,
+        })
+
+    def jackpot_bills():
+        status, body = admin_pb.request("GET", "/api/collections/expenses/records", query={
+            "filter": f"group = '{pot}' && method = 'jackpot'", "sort": "created",
+            "perPage": 200,
+        })
+        assert status == 200, body
+        return body["items"]
+
+    assert post(o, "groups", {
+        "id": pot, "name": "Padel pot", "admin": oliver, "members": [oliver, emil],
+        "jackpot_max": 99, "jackpot_pot": 99,
+    }) == 200
+    assert (group()["jackpot_max"], group()["jackpot_pot"]) == (0, 0), "the server starts it"
+    assert change(e, emil, "jc0", 5000)[0] in (400, 403), "only the admin turns it on"
+    assert change(o, oliver, "jc1", 5000)[0] == 200
+    assert group()["jackpot_max"] == 5000
+    status, _ = o.request("PATCH", f"/api/collections/groups/records/{pot}", {"jackpot_pot": 5000})
+    assert status != 200 and group()["jackpot_pot"] == 0, "nobody fills the pot by hand"
+    assert bill("ejfake", oliver, 1000, method="jackpot") == 400, "only the draw makes one"
+    print("OK: only the admin turns the jackpot on, and only the server fills it.")
+
+    assert bill("ej1", oliver, 60000) == 200
+    assert pay("pj1", "ej1", emil, oliver, 30000) == 200
+    assert (group()["jackpot_pot"], group()["jackpot_shares"]) == (3000, {emil: 3000})
+    assert ready(e, emil, "jr0", 0) == 400, "not full yet"
+    assert change(o, oliver, "jc2", 0)[0] == 400, "not off while it holds money"
+    assert change(o, oliver, "jc3", 2000)[0] == 400, "not below what it holds"
+    assert bill("ej2", emil, 40000) == 200
+    assert pay("pj2", "ej2", oliver, emil, 20000) == 200
+    g = group()
+    assert (g["jackpot_pot"], g["jackpot_shares"]) == (5000, {emil: 3000, oliver: 2000}), g
+    print("OK: each paid share adds 10% to the pot, up to the max.")
+
+    status, body = o.request("POST", "/api/collections/group_changes/records", {
+        "id": pid("jcrm"), "group": pot, "by": oliver, "kind": "remove", "member": emil,
+    })
+    assert status == 400 and "jackpot" in json.dumps(body), body
+    assert ready(e, emil, "jr1", 1) == 400, "the round that is there now"
+    assert ready(e, emil, "jr2", 0) == 200
+    assert ready(e, emil, "jr3", 0) == 400, "once each"
+    assert jackpot_bills() == [], "Oliver isn't ready yet"
+    assert post(login("freja@example.com"), "jackpot_ready", {
+        "id": pid("jrfreja"), "group": pot, "user": pid("freja"), "round": 0,
+    }) in (400, 403), "not someone outside the group"
+    assert ready(o, oliver, "jr4", 0) == 200
+    [won] = jackpot_bills()
+    winner = won["payer"]
+    assert winner in (oliver, emil) and won["amount_ore"] == 5000, won
+    assert won["shares"] == {emil: 3000, oliver: 2000}, "each owes what they put in"
+    g = group()
+    assert (g["jackpot_pot"], g["jackpot_shares"], g["jackpot_round"]) == (0, {}, 1), g
+    assert g["jackpot_max"] == 5000, "a new pot starts"
+    print("OK: when the pot is full and everyone is ready, the server draws once.")
+
+    loser, owed = (emil, 3000) if winner == oliver else (oliver, 2000)
+    status, body = (e if loser == emil else o).request(
+        "POST", "/api/collections/payments/records", {
+            "id": pid("pjback"), "group": pot, "expense": won["id"], "from": loser,
+            "to": winner, "amount_ore": owed,
+        })
+    assert status == 200, body
+    assert group()["jackpot_pot"] == 0, "paying back a win adds nothing"
+    print("OK: paying back a jackpot win adds nothing to the next pot.")
+
+    # Equal chance: with a 1 kr pot, twelve draws both win at least once (fails 1 in 2,048).
+    assert change(o, oliver, "jc4", 100)[0] == 200
+    winners = set()
+    for i in range(12):
+        # Two digits: pid pads with zeros, so "zbill1" and "zbill10" would be the same id.
+        assert bill(f"zbill{i:02d}", oliver, 2000) == 200
+        assert pay(f"zpay{i:02d}", f"zbill{i:02d}", emil, oliver, 1000) == 200
+        assert ready(o, oliver, f"zro{i:02d}", 1 + i) == 200
+        assert ready(e, emil, f"zre{i:02d}", 1 + i) == 200
+        winners.add(jackpot_bills()[-1]["payer"])
+    assert winners == {oliver, emil}, winners
+    print("OK: every member can win the draw.")
+
+
+def delete_group(admin_pb):
+    """1796100000: the admin deletes a settled group; it is hidden and takes no more writes."""
+    oliver, emil = pid("oliver"), pid("emil")
+    o, e = login("oliver@example.com"), login("emil@example.com")
+    gone = pid("gdel")
+
+    def delete(pb, by, key):
+        return pb.request("POST", "/api/collections/group_changes/records", {
+            "id": pid(key), "group": gone, "by": by, "kind": "delete",
+        })
+
+    assert post(o, "groups", {
+        "id": gone, "name": "Delete me", "admin": oliver, "members": [oliver, emil],
+    }) == 200
+    assert post(o, "expenses", {
+        "id": pid("edel"), "group": gone, "creator": oliver, "title": "Balls", "method": "even",
+        "amount_ore": 2000, "payer": oliver, "participants": [oliver, emil],
+    }) == 200
+    status, body = delete(o, oliver, "gd1")
+    assert status == 400 and "settled up" in json.dumps(body), body
+    assert delete(e, emil, "gd2")[0] in (400, 403), "only the admin"
+    assert post(e, "payments", {
+        "id": pid("pdel"), "group": gone, "expense": pid("edel"), "from": emil, "to": oliver,
+        "amount_ore": 1000,
+    }) == 200
+    assert o.request("DELETE", f"/api/collections/groups/records/{gone}")[0] != 204, \
+        "no hard delete past the checks"
+    assert o.request("PATCH", f"/api/collections/groups/records/{gone}", {"deleted": True})[0] \
+        != 200, "only through the change record"
+    print("OK: a group can only be deleted by its admin, once everyone is settled up.")
+
+    status, body = delete(o, oliver, "gd3")
+    assert status == 200, body
+    assert admin_pb.request("GET", f"/api/collections/groups/records/{gone}")[1]["deleted"]
+    assert o.request("GET", f"/api/collections/groups/records/{gone}")[0] == 404
+    status, body = e.request("GET", "/api/collections/groups/records")
+    assert gone not in [g["id"] for g in body["items"]], "hidden from the members"
+    status, body = e.request("GET", "/api/collections/group_changes/records", query={
+        "filter": f"group = '{gone}' && kind = 'delete'",
+    })
+    assert status == 200 and len(body["items"]) == 1, "the others learn it was deleted"
+    assert post(e, "messages", {
+        "id": pid("mdel"), "group": gone, "from": emil, "text": "Still here?",
+    }) == 400, "no more writes"
+    assert post(o, "expenses", {
+        "id": pid("edel2"), "group": gone, "creator": oliver, "title": "More", "method": "even",
+        "amount_ore": 2000, "payer": oliver, "participants": [oliver, emil],
+    }) == 400
+    print("OK: a deleted group is hidden, keeps its history, and takes no more writes.")
+
+
 # A 1x1 PNG, so the server can check the type and make a thumbnail.
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -455,6 +620,8 @@ def main():
             expense_changes(pb)
             profile_photos()
             spins(pb)
+            jackpot(pb)
+            delete_group(pb)
         finally:
             stop(server)
 

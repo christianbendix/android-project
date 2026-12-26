@@ -117,4 +117,44 @@ class RecordJsonTest {
         records.forEach { assertEquals(it, RecordJson.stored(RecordJson.stored(it))) }
         assertNull(RecordJson.stored("{not json"))
     }
+
+    @Test
+    fun aGroupsJackpot_andAReady_roundTripThroughTheCache() {
+        val group = GroupRecord(
+            id = "g1",
+            name = "Trip",
+            description = "",
+            admin = "u1",
+            members = listOf("u1", "u2"),
+            created = 1_000,
+            jackpotMaxOre = 50_000,
+            jackpotPotOre = 12_000,
+            jackpotShares = mapOf("u1" to 7_000L, "u2" to 5_000L),
+            jackpotRound = 2
+        )
+        val ready = JackpotReadyRecord("r1", "g1", "u2", round = 2, created = 2_000)
+        val change = GroupChangeRecord(
+            id = "c1",
+            group = "g1",
+            by = "u1",
+            kind = GroupChangeRecord.KIND_JACKPOT,
+            created = 3_000,
+            amountOre = 50_000
+        )
+
+        assertEquals(group, RecordJson.stored(RecordJson.stored(group)))
+        assertEquals(ready, RecordJson.stored(RecordJson.stored(ready)))
+        assertEquals(change, RecordJson.stored(RecordJson.stored(change)))
+    }
+
+    @Test
+    fun aGroupFromAServerWithoutTheJackpot_hasNone() {
+        val json = JSONObject(
+            """{"collectionName":"groups","id":"g1","name":"Trip","admin":"u1",
+            "members":["u1"],"created":"2026-11-20 18:31:02.500Z"}"""
+        )
+        val g = RecordJson.record(json) as GroupRecord
+        assertEquals(Triple(0L, 0L, 0), Triple(g.jackpotMaxOre, g.jackpotPotOre, g.jackpotRound))
+        assertTrue(g.jackpotShares.isEmpty())
+    }
 }

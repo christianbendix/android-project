@@ -14,10 +14,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +52,8 @@ import com.example.splendit.ui.theme.Sw
 @Composable
 fun EditGroupScreen(
     onBack: () -> Unit,
+    /** After the admin deletes the group: back to Home, past the group itself. */
+    onDeleted: () -> Unit = onBack,
     viewModel: EditGroupViewModel = viewModel(factory = EditGroupViewModel.Factory)
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -54,11 +63,14 @@ fun EditGroupScreen(
             onBack = onBack,
             onNameChange = viewModel::onNameChange,
             onDescriptionChange = viewModel::onDescriptionChange,
+            onJackpotChange = viewModel::onJackpotChange,
+            onJackpotToggle = viewModel::onJackpotToggle,
             onLookupChange = viewModel::onLookupChange,
             onLookup = viewModel::addLookup,
             onAdd = viewModel::add,
             onRemove = viewModel::remove,
-            onSave = { if (viewModel.save()) onBack() }
+            onSave = { if (viewModel.save()) onBack() },
+            onDelete = { if (viewModel.delete()) onDeleted() }
         )
     )
 }
@@ -68,16 +80,23 @@ data class EditGroupActions(
     val onBack: () -> Unit = {},
     val onNameChange: (String) -> Unit = {},
     val onDescriptionChange: (String) -> Unit = {},
+    val onJackpotChange: (String) -> Unit = {},
+    val onJackpotToggle: (Boolean) -> Unit = {},
     val onLookupChange: (String) -> Unit = {},
     val onLookup: () -> Unit = {},
     val onAdd: (String) -> Unit = {},
     val onRemove: (String) -> Unit = {},
-    val onSave: () -> Unit = {}
+    val onSave: () -> Unit = {},
+    val onDelete: () -> Unit = {}
 )
 
 /** For UI tests. */
 const val GROUP_NAME_FIELD = "edit_group_name"
 const val GROUP_LOOKUP_FIELD = "edit_group_lookup"
+const val GROUP_JACKPOT_FIELD = "edit_group_jackpot"
+const val GROUP_JACKPOT_SWITCH = "edit_group_jackpot_switch"
+const val GROUP_DELETE = "edit_group_delete"
+const val GROUP_DELETE_CONFIRM = "edit_group_delete_confirm"
 
 @Composable
 fun EditGroupContent(state: EditGroupUiState, actions: EditGroupActions) {
@@ -118,6 +137,7 @@ fun EditGroupContent(state: EditGroupUiState, actions: EditGroupActions) {
             }
             if (state.isAdmin) {
                 item { AddMembers(state, actions) }
+                item { DeleteGroup(state, actions.onDelete) }
             } else {
                 item {
                     Text(
@@ -139,6 +159,57 @@ fun EditGroupContent(state: EditGroupUiState, actions: EditGroupActions) {
                     .padding(horizontal = 20.dp, vertical = 12.dp)
             )
         }
+    }
+}
+
+/** The admin deletes the group once everyone is settled up; until then it says why not. */
+@Composable
+private fun DeleteGroup(state: EditGroupUiState, onDelete: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        TextButton(
+            onClick = { asking = true },
+            enabled = state.canDelete,
+            modifier = Modifier.fillMaxWidth().testTag(GROUP_DELETE)
+        ) {
+            Text(
+                stringResource(R.string.delete_group),
+                color = if (state.canDelete) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    Sw.colors.neutral400
+                }
+            )
+        }
+        state.deleteBlocked?.let {
+            Text(
+                it,
+                fontSize = 12.sp,
+                color = Sw.colors.neutral500,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+            )
+        }
+    }
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(stringResource(R.string.delete_group_title)) },
+            text = { Text(stringResource(R.string.delete_group_text)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        asking = false
+                        onDelete()
+                    },
+                    modifier = Modifier.testTag(GROUP_DELETE_CONFIRM)
+                ) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { asking = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
     }
 }
 
@@ -176,6 +247,48 @@ private fun Details(state: EditGroupUiState, actions: EditGroupActions) {
                     MaterialTheme.colorScheme.onSurface
                 }
             )
+        }
+        // FR-07: the admin turns the jackpot on, with a max for the pot.
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Label(stringResource(R.string.jackpot), Modifier.weight(1f))
+            if (state.isAdmin) {
+                Switch(
+                    checked = state.jackpotOn,
+                    onCheckedChange = actions.onJackpotToggle,
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = Sw.colors.accent400,
+                        checkedThumbColor = MaterialTheme.colorScheme.surface
+                    ),
+                    modifier = Modifier.testTag(GROUP_JACKPOT_SWITCH)
+                )
+            }
+        }
+        if (state.isAdmin) {
+            if (state.jackpotOn) {
+                Label(stringResource(R.string.jackpot_max))
+                SwTextField(
+                    value = state.jackpot,
+                    onValueChange = actions.onJackpotChange,
+                    placeholder = "500",
+                    keyboardType = KeyboardType.Decimal,
+                    isError = state.jackpotError,
+                    modifier = Modifier.fillMaxWidth().testTag(GROUP_JACKPOT_FIELD)
+                )
+            }
+            Text(
+                state.jackpotHint,
+                fontSize = 12.sp,
+                color = if (state.jackpotError) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    Sw.colors.neutral500
+                }
+            )
+        } else {
+            Text(state.jackpotSummary, fontSize = 14.sp)
         }
     }
 }

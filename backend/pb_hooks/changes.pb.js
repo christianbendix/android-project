@@ -31,11 +31,43 @@ onRecordCreateRequest((e) => {
     const problem = require(`${__hooks}/rules.js`).groupNameProblem(text)
     if (problem) throw new BadRequestError(problem)
   }
+  if (kind === "jackpot") {
+    const problem = require(`${__hooks}/rules.js`).jackpotChangeProblem(
+      change.getInt("amount_ore"), group.getInt("jackpot_pot"),
+    )
+    if (problem) throw new BadRequestError(problem)
+  }
   if ((kind === "add" || kind === "remove") && !member) {
     throw new BadRequestError("Say who to add or remove.")
   }
   if (kind === "remove" && member === group.getString("admin")) {
     throw new BadRequestError("The admin can't be removed from the group.")
+  }
+  if (kind === "delete") {
+    const rules = require(`${__hooks}/rules.js`)
+    const expenses = e.app.findRecordsByFilter(
+      "expenses", "group = {:group} && deleted = false", "", 0, 0, { group: group.id },
+    ).map((r) => ({
+      id: r.id,
+      payer: r.getString("payer"),
+      amountOre: r.getInt("amount_ore"),
+      participants: r.getStringSlice("participants"),
+      shares: JSON.parse(r.getString("shares") || "null"),
+    }))
+    const payments = e.app.findRecordsByFilter(
+      "payments", "group = {:group}", "", 0, 0, { group: group.id },
+    ).map((r) => ({ expense: r.getString("expense"), from: r.getString("from") }))
+    const pendingSpins = e.app.findRecordsByFilter(
+      "spins", "group = {:group} && status = 'pending'", "", 0, 0, { group: group.id },
+    ).length
+    const problem = rules.deleteGroupProblem({
+      members: group.getStringSlice("members"),
+      expenses: expenses,
+      payments: payments,
+      potOre: group.getInt("jackpot_pot"),
+      pendingSpins: pendingSpins,
+    })
+    if (problem) throw new BadRequestError(problem)
   }
   if (kind === "remove") {
     // FR-02-C: only at exactly 0 øre, worked out here from what the server has.
@@ -61,6 +93,11 @@ onRecordCreateRequest((e) => {
     if (spins.some((sp) => sp.getStringSlice("participants").includes(member))) {
       throw new BadRequestError("They are on a spin that isn't decided yet.")
     }
+    // FR-07: what they put in the jackpot is owed back when it is drawn.
+    const pot = JSON.parse(group.getString("jackpot_shares") || "null") || {}
+    if ((pot[member] || 0) > 0) {
+      throw new BadRequestError("They have money in the jackpot. Draw it before removing them.")
+    }
   }
 
   e.next()
@@ -74,8 +111,16 @@ onRecordCreateRequest((e) => {
     if (!members.includes(member)) group.set("members", [...members, member])
   } else if (kind === "remove") {
     group.set("members", members.filter((id) => id !== member))
+  } else if (kind === "jackpot") {
+    group.set("jackpot_max", change.getInt("amount_ore"))
+  } else if (kind === "delete") {
+    group.set("deleted", true)
   }
   e.app.save(group)
+  // FR-07-E: everyone left may already be ready for a full pot.
+  if (kind === "remove" || kind === "jackpot") {
+    require(`${__hooks}/jackpot.js`).drawIfReady(e.app, group.id)
+  }
 }, "group_changes")
 
 onRecordCreateRequest((e) => {

@@ -106,6 +106,12 @@ class PocketBaseGroupRemoteTest {
         )
         server.enqueue(
             page(
+                """{"collectionName":"jackpot_ready","id":"jr1","group":"g1","user":"u2",
+                "round":1,"created":"2026-12-25 12:06:00.000Z"}"""
+            )
+        )
+        server.enqueue(
+            page(
                 """{"collectionName":"users","id":"u1","name":"Peter","phone":"+4511111111"}""",
                 """{"collectionName":"users","id":"u2","name":"Sofie","phone":"+4520000002"}"""
             )
@@ -133,11 +139,13 @@ class PocketBaseGroupRemoteTest {
         assertEquals(1_798_070_400_000L, spin.date)
         val answer = snapshot.spinResponses.single()
         assertEquals(Triple("sp1", "u1", true), Triple(answer.spin, answer.user, answer.accept))
+        val ready = snapshot.jackpotReady.single()
+        assertEquals(Triple("g1", "u2", 1), Triple(ready.group, ready.user, ready.round))
         val first = server.takeRequest()
         assertEquals("/api/collections/groups/records", first.requestUrl!!.encodedPath)
         assertEquals("created", first.requestUrl!!.queryParameter("sort"))
         assertEquals("2", server.takeRequest().requestUrl!!.queryParameter("page"))
-        repeat(10) { server.takeRequest() }
+        repeat(11) { server.takeRequest() }
         val users = server.takeRequest().requestUrl!!.queryParameter("filter")!!
         assertTrue(users, "id='u1'" in users && "id='u2'" in users)
     }
@@ -272,7 +280,8 @@ class PocketBaseGroupRemoteTest {
                 "expense_changes",
                 "profile_photos",
                 "spins",
-                "spin_responses"
+                "spin_responses",
+                "jackpot_ready"
             ),
             topics
         )

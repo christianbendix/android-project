@@ -20,7 +20,7 @@ class AddExpenseViewModel(repository: GroupRepository) : ViewModel() {
     val uiState: StateFlow<AddExpenseUiState> = repository.groups
         .map { groups ->
             AddExpenseUiState(
-                groups.map {
+                groups.filter { it.deleting == null }.map {
                     GroupChoice(
                         it.id,
                         it.name,

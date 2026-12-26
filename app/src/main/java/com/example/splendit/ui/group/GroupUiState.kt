@@ -41,7 +41,7 @@ sealed interface TransactionItem {
         override val id: String,
         /** "Added by Mads", or null when I added it. */
         val addedBy: String?,
-        /** "SPIN" or "SPLIT". */
+        /** "SPIN", "SPLIT" or "JACKPOT". */
         val method: String,
         val title: String,
         val total: String,
@@ -201,6 +201,23 @@ data class DebtRow(
 
 data class BalancesUiState(val rows: List<BalanceRow>, val debts: List<DebtRow>)
 
+/** FR-07: the group's jackpot, pinned under my balance. */
+data class JackpotUiState(
+    /** "120 kr of 500 kr". */
+    val amounts: String,
+    val progress: Float,
+    /** "Each paid share adds 10% until it's full", "Full · 2 of 4 ready · waiting for Mads". */
+    val line: String,
+    /** "You put in 30 kr", or null when I put in nothing yet. */
+    val mine: String?,
+    /** The pot is full and I haven't said I'm ready. */
+    val canReady: Boolean,
+    /** My "ready" until the server has it; null otherwise. */
+    val sync: SyncStatus? = null,
+    /** What Retry sends again. */
+    val retryId: String? = null
+)
+
 data class GroupUiState(
     val found: Boolean = false,
     /** Only the admin can edit the group; the others can view its members. */
@@ -222,5 +239,7 @@ data class GroupUiState(
     val chatText: String = "",
     val sheet: ExpenseSheetUiState? = null,
     val game: GameUiState? = null,
-    val balances: BalancesUiState? = null
+    val balances: BalancesUiState? = null,
+    /** FR-07: null when the jackpot is off. */
+    val jackpot: JackpotUiState? = null
 )

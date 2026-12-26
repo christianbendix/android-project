@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.splendit.ui.group.CHAT_FIELD
 import com.example.splendit.ui.group.SEND_MESSAGE
@@ -53,6 +54,9 @@ class ChatTest {
         compose.waitUntil(timeoutMillis = 5_000) {
             compose.onAllNodes(hasText("Who has the key?")).fetchSemanticsNodes().isNotEmpty()
         }
+        // While typing, the keyboard takes the cards' room; closed, my balance is back on top.
+        Espresso.closeSoftKeyboard()
+        compose.waitForIdle()
         // Newest at the bottom: it is in view without scrolling, and the field is empty again.
         compose.onNodeWithTag(TRANSACTIONS).performScrollToNode(hasText("Who has the key?"))
         compose.onNodeWithText("Who has the key?").assertIsDisplayed()

@@ -83,13 +83,22 @@ data class ProfilePhotoRecord(
     override val collection get() = PROFILE_PHOTOS
 }
 
+/**
+ * A group. The jackpot fields (FR-07) are set only by the server: [jackpotMaxOre] (0 = off),
+ * the [jackpotPotOre] so far, what each member put in ([jackpotShares]), and which draw it is on
+ * ([jackpotRound]).
+ */
 data class GroupRecord(
     override val id: String,
     val name: String,
     val description: String,
     val admin: String,
     val members: List<String>,
-    override val created: Long
+    override val created: Long,
+    val jackpotMaxOre: Long = 0,
+    val jackpotPotOre: Long = 0,
+    val jackpotShares: Map<String, Long> = emptyMap(),
+    val jackpotRound: Int = 0
 ) : RemoteRecord {
     override val collection get() = GROUPS
 }
@@ -101,7 +110,7 @@ data class ExpenseRecord(
     val title: String,
     val amountOre: Long,
     val payer: String,
-    /** `even`, `wheel` or `card`. */
+    /** `even`, `wheel`, `card`, or `jackpot` (made only by the server's draw). */
     val method: String,
     val date: Long,
     val participants: List<String>,
@@ -112,6 +121,10 @@ data class ExpenseRecord(
     val deleted: Boolean = false
 ) : RemoteRecord {
     override val collection get() = EXPENSES
+
+    companion object {
+        const val METHOD_JACKPOT = "jackpot"
+    }
 }
 
 /**
@@ -165,7 +178,8 @@ data class MessageRecord(
 /**
  * One edit of a group by its admin. The server applies it to the group (`pb_hooks/changes.pb.js`)
  * and keeps it as the group's history. [kind] is one of the `KIND_` constants; [text] is the new
- * name or description, or the name of the [member] added or removed.
+ * name or description, or the name of the [member] added or removed. [amountOre] is the new
+ * jackpot max (0: off).
  */
 data class GroupChangeRecord(
     override val id: String,
@@ -174,7 +188,8 @@ data class GroupChangeRecord(
     val kind: String,
     val text: String = "",
     val member: String = "",
-    override val created: Long
+    override val created: Long,
+    val amountOre: Long = 0
 ) : RemoteRecord {
     override val collection get() = GROUP_CHANGES
 
@@ -183,7 +198,22 @@ data class GroupChangeRecord(
         const val KIND_DESCRIPTION = "description"
         const val KIND_ADD = "add"
         const val KIND_REMOVE = "remove"
+        const val KIND_JACKPOT = "jackpot"
+
+        /** The admin deletes the group; the server checks everyone is settled up. */
+        const val KIND_DELETE = "delete"
     }
+}
+
+/** FR-07-E: [user] is ready for the draw of [group]'s jackpot, round [round]. */
+data class JackpotReadyRecord(
+    override val id: String,
+    val group: String,
+    val user: String,
+    val round: Int,
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = JACKPOT_READY
 }
 
 /** [from] asks [to] to pay what they owe them in [group]. Only the two of them can read it. */
@@ -221,6 +251,7 @@ const val EXPENSE_CHANGES = "expense_changes"
 const val PROFILE_PHOTOS = "profile_photos"
 const val SPINS = "spins"
 const val SPIN_RESPONSES = "spin_responses"
+const val JACKPOT_READY = "jackpot_ready"
 
 /** Everything the signed-in user can read, as returned by a full reload. */
 data class Snapshot(
@@ -235,11 +266,13 @@ data class Snapshot(
     val expenseChanges: List<ExpenseChangeRecord> = emptyList(),
     val profilePhotos: List<ProfilePhotoRecord> = emptyList(),
     val spins: List<SpinRecord> = emptyList(),
-    val spinResponses: List<SpinResponseRecord> = emptyList()
+    val spinResponses: List<SpinResponseRecord> = emptyList(),
+    val jackpotReady: List<JackpotReadyRecord> = emptyList()
 ) {
     val records: List<RemoteRecord>
         get() = groups + expenses + payments + messages + groupChanges + reminders +
-            profileChanges + expenseChanges + profilePhotos + spins + spinResponses
+            profileChanges + expenseChanges + profilePhotos + spins + spinResponses +
+            jackpotReady
 }
 
 /** Converts between [RemoteRecord]s and PocketBase's JSON. */
@@ -269,7 +302,13 @@ object RecordJson {
             description = json.optString("description"),
             admin = json.optString("admin"),
             members = json.optJSONArray("members").strings(),
-            created = time(json.optString("created"))
+            created = time(json.optString("created")),
+            jackpotMaxOre = json.optLong("jackpot_max"),
+            jackpotPotOre = json.optLong("jackpot_pot"),
+            jackpotShares = json.optJSONObject("jackpot_shares")
+                ?.let { o -> o.keys().asSequence().associateWith { o.optLong(it) } }
+                .orEmpty(),
+            jackpotRound = json.optInt("jackpot_round")
         )
 
         EXPENSES -> ExpenseRecord(
@@ -327,6 +366,15 @@ object RecordJson {
             kind = json.optString("kind"),
             text = json.optString("text"),
             member = json.optString("member"),
+            created = time(json.optString("created")),
+            amountOre = json.optLong("amount_ore")
+        )
+
+        JACKPOT_READY -> JackpotReadyRecord(
+            id = json.getString("id"),
+            group = json.optString("group"),
+            user = json.optString("user"),
+            round = json.optInt("round"),
             created = time(json.optString("created"))
         )
 
@@ -392,6 +440,11 @@ object RecordJson {
             .put("description", record.description)
             .put("admin", record.admin)
             .put("members", JSONArray(record.members))
+            // The server sets these (a new group starts with no jackpot); kept for the cache.
+            .put("jackpot_max", record.jackpotMaxOre)
+            .put("jackpot_pot", record.jackpotPotOre)
+            .put("jackpot_shares", JSONObject(record.jackpotShares))
+            .put("jackpot_round", record.jackpotRound)
 
         is ExpenseRecord -> JSONObject()
             .put("id", record.id)
@@ -440,6 +493,13 @@ object RecordJson {
             .put("kind", record.kind)
             .put("text", record.text)
             .put("member", record.member)
+            .put("amount_ore", record.amountOre)
+
+        is JackpotReadyRecord -> JSONObject()
+            .put("id", record.id)
+            .put("group", record.group)
+            .put("user", record.user)
+            .put("round", record.round)
 
         is ReminderRecord -> JSONObject()
             .put("id", record.id)

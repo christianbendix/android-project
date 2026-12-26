@@ -105,6 +105,22 @@ class GroupNotifier(private val context: Context) {
                     ", so ${event.title} is split as usual. ${event.payer} paid."
             )
 
+            is GroupEvent.JackpotWon -> Triple(
+                Channel.WHEEL,
+                event.groupName,
+                if (event.winner == "You") {
+                    "You won the ${event.amount} jackpot!"
+                } else {
+                    "${event.winner} won the ${event.amount} jackpot. Send them what you put in."
+                }
+            )
+
+            is GroupEvent.GroupDeleted -> Triple(
+                Channel.GROUPS,
+                event.groupName,
+                "${event.by} deleted the group"
+            )
+
             is GroupEvent.RemovedFromGroup -> Triple(
                 Channel.GROUPS,
                 event.groupName,

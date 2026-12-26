@@ -10,8 +10,10 @@ import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.UserLookup
 import com.example.splendit.data.model.Person
 import com.example.splendit.domain.GroupName
+import com.example.splendit.domain.JackpotRules
 import com.example.splendit.domain.Phone
 import com.example.splendit.ui.groupRepository
+import kotlin.math.roundToLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,12 +35,36 @@ data class CreateGroupUiState(
     @StringRes val lookupError: Int? = null,
     val tab: InviteTab = InviteTab.FRIENDS,
     val addExpenseFirst: Boolean = false,
+    /** FR-07: the jackpot from the start, with its max in kr as typed. */
+    val jackpotOn: Boolean = false,
+    val jackpot: String = "",
     /** Everyone who can be picked: people I share a group with, then anyone found by lookup. */
     val people: Map<String, Person> = emptyMap(),
     val known: List<String> = emptyList(),
     val found: List<String> = emptyList()
 ) {
-    val canCreate: Boolean get() = GroupName.problem(name) == null && selected.isNotEmpty()
+    val canCreate: Boolean
+        get() = GroupName.problem(name) == null && selected.isNotEmpty() && jackpotProblem == null
+
+    /** The max in øre: 0 when switched off, null when the typed max isn't an amount. */
+    val jackpotOre: Long?
+        get() = if (!jackpotOn) {
+            0L
+        } else {
+            jackpot.replace(',', '.').toDoubleOrNull()?.let { (it * 100).roundToLong() }
+                ?.takeIf { it > 0 }
+        }
+
+    /** Why the typed max can't be used, or null. */
+    val jackpotProblem: String?
+        get() {
+            val ore = jackpotOre ?: return "Enter the max for the pot"
+            return when (JackpotRules.problem(ore, 0)) {
+                JackpotRules.Problem.TOO_HIGH -> "At most 100,000 kr"
+                null -> null
+                else -> "Enter the max for the pot"
+            }
+        }
 
     /** Shown under the name field once the name is too long; an empty name just disables Create. */
     val nameTooLong: Boolean get() = GroupName.problem(name) == GroupName.Problem.TOO_LONG
@@ -83,6 +109,15 @@ class CreateGroupViewModel(private val repository: GroupRepository) : ViewModel(
 
     fun onTabChange(tab: InviteTab) = _uiState.update { it.copy(tab = tab) }
     fun toggleAddExpenseFirst() = _uiState.update { it.copy(addExpenseFirst = !it.addExpenseFirst) }
+
+    /** FR-07: on starts with a 500 kr max to change. */
+    fun onJackpotToggle(on: Boolean) = _uiState.update {
+        it.copy(jackpotOn = on, jackpot = if (on) it.jackpot.ifBlank { "500" } else it.jackpot)
+    }
+
+    fun onJackpotChange(value: String) = _uiState.update {
+        it.copy(jackpot = value.filter { c -> c.isDigit() || c == '.' || c == ',' })
+    }
 
     fun toggleFriend(id: String) = _uiState.update {
         it.copy(selected = if (id in it.selected) it.selected - id else it.selected + id)
@@ -144,7 +179,8 @@ class CreateGroupViewModel(private val repository: GroupRepository) : ViewModel(
             name = s.name,
             description = s.description,
             photoUri = s.photoUri,
-            memberIds = s.selected
+            memberIds = s.selected,
+            jackpotMax = (s.jackpotOre ?: 0L) / 100.0
         )
         _uiState.value = initialState()
         return id

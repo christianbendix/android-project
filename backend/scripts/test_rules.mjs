@@ -134,3 +134,63 @@ for (const [name, weights] of [["equal", [1, 1, 1, 1]], ["uneven", [10000, 20000
     })
   })
 }
+
+test("jackpot contribution: 10% of a paid share, rounded, never past the max", () => {
+  assert.equal(rules.JACKPOT_RATE_PERCENT, 10)
+  assert.equal(rules.jackpotContribution(15000, 0, 50000), 1500)
+  assert.equal(rules.jackpotContribution(15005, 0, 50000), 1501, "half an øre rounds up")
+  assert.equal(rules.jackpotContribution(15004, 0, 50000), 1500)
+  assert.equal(rules.jackpotContribution(15000, 49000, 50000), 1000, "only up to the max")
+  assert.equal(rules.jackpotContribution(15000, 50000, 50000), 0, "a full pot takes nothing")
+  assert.equal(rules.jackpotContribution(15000, 0, 0), 0, "no jackpot")
+  assert.equal(rules.jackpotContribution(0, 0, 50000), 0)
+})
+
+test("jackpot max: 0 or more, at most 100,000 kr, never below the pot", () => {
+  assert.equal(rules.jackpotChangeProblem(50000, 0), null)
+  assert.equal(rules.jackpotChangeProblem(0, 0), null, "turned off while empty")
+  assert.equal(rules.jackpotChangeProblem(30000, 30000), null, "fills the pot at once")
+  assert.equal(rules.jackpotChangeProblem(rules.JACKPOT_MAX_ORE, 0), null)
+  assert.match(rules.jackpotChangeProblem(rules.JACKPOT_MAX_ORE + 1, 0), /at most/)
+  assert.match(rules.jackpotChangeProblem(-1, 0), /0 or more/)
+  assert.match(rules.jackpotChangeProblem(12.5, 0), /0 or more/)
+  assert.match(rules.jackpotChangeProblem(0, 100), /drawn/)
+  assert.match(rules.jackpotChangeProblem(5000, 6000), /more than that/)
+})
+
+test("jackpot ready: a member, for the full pot that is there now, once", () => {
+  const ok = {
+    maxOre: 50000, potOre: 50000, members: ["a", "b"], user: "a",
+    round: 2, currentRound: 2, alreadyReady: false,
+  }
+  const problem = (overrides) => rules.jackpotReadyProblem({ ...ok, ...overrides })
+  assert.equal(problem({}), null)
+  assert.match(problem({ maxOre: 0 }), /no jackpot/)
+  assert.match(problem({ user: "z" }), /members/)
+  assert.match(problem({ round: 1 }), /already been drawn/)
+  assert.match(problem({ potOre: 49999 }), /isn't full/)
+  assert.match(problem({ alreadyReady: true }), /already ready/)
+})
+
+test("jackpot draw: an equal chance for every member (FR-07-E)", () => {
+  const members = ["a", "b", "c", "d"]
+  const wins = new Array(members.length).fill(0)
+  const n = 10000
+  for (let i = 0; i < n; i++) {
+    const digits = Array.from(crypto.randomBytes(15), (b) => b % 10).join("")
+    wins[rules.pickIndex(members.map(() => 1), rules.uniformFromDigits(digits))]++
+  }
+  for (const w of wins) assert.ok(Math.abs(w / n - 0.25) < 0.02, `share ${w / n}`)
+})
+
+test("delete group: only when everyone is at 0, the pot is empty and no spin waits", () => {
+  const bill = { id: "e1", payer: "a", amountOre: 1000, participants: ["a", "b"], shares: null }
+  const ok = { members: ["a", "b"], expenses: [bill], payments: [{ expense: "e1", from: "b" }],
+    potOre: 0, pendingSpins: 0 }
+  const problem = (overrides) => rules.deleteGroupProblem({ ...ok, ...overrides })
+  assert.equal(problem({}), null)
+  assert.equal(problem({ expenses: [], payments: [] }), null, "a group with no bills")
+  assert.match(problem({ payments: [] }), /settled up/)
+  assert.match(problem({ potOre: 1 }), /jackpot/)
+  assert.match(problem({ pendingSpins: 1 }), /spin/)
+})

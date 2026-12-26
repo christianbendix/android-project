@@ -80,7 +80,10 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
     val uiState: StateFlow<HomeUiState> =
         combine(
             // The profile only for the greeting: an edited name shows at once.
-            combine(repository.groups, repository.profile) { g, _ -> g },
+            // A group I'm deleting is gone from here at once; its status is on Activity.
+            combine(repository.groups, repository.profile) { g, _ ->
+                g.filter { it.deleting == null }
+            },
             query,
             filter,
             authRepository.session,
@@ -91,7 +94,12 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5_000),
-                initialValue = buildState(repository.groups.value, query.value, filter.value, null)
+                initialValue = buildState(
+                    repository.groups.value.filter { it.deleting == null },
+                    query.value,
+                    filter.value,
+                    null
+                )
             )
 
     fun onQueryChange(value: String) {

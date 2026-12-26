@@ -2,18 +2,22 @@ package com.example.splendit.data
 
 import com.example.splendit.data.model.AppSettings
 import com.example.splendit.data.model.Group
+import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.Profile
 import com.example.splendit.data.model.SpinStatus
+import com.example.splendit.data.model.jackpotSpin
 import com.example.splendit.domain.ChatText
+import com.example.splendit.domain.JackpotRules
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.ReminderLimit
 import com.example.splendit.domain.Wheel
 import com.example.splendit.domain.formatMoney
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToLong
 import kotlin.random.Random
 import kotlin.random.asKotlinRandom
 import kotlinx.coroutines.flow.Flow
@@ -58,12 +62,16 @@ interface GroupRepository {
 
     fun markRead(groupId: String)
 
-    /** Creates the group with me as admin and returns its id straight away. */
+    /**
+     * Creates the group with me as admin and returns its id straight away. FR-07: with a
+     * [jackpotMax] above 0 the jackpot is on from the start (sent right after the group).
+     */
     fun createGroup(
         name: String,
         description: String,
         photoUri: String?,
-        memberIds: List<String>
+        memberIds: List<String>,
+        jackpotMax: Double = 0.0
     ): String
 
     /**
@@ -71,6 +79,12 @@ interface GroupRepository {
      * is sent as its own change; I always stay a member.
      */
     fun updateGroup(groupId: String, name: String, description: String, members: List<String>)
+
+    /**
+     * Admin only: deletes the group once everyone is settled up ([Ledger.deleteProblem]); the
+     * server checks the same. Does nothing otherwise.
+     */
+    fun deleteGroup(groupId: String)
 
     /** Asks [personId] to pay what they owe me in the group. Does nothing if they owe me nothing. */
     fun remind(groupId: String, personId: String)
@@ -134,6 +148,18 @@ interface GroupRepository {
 
     /** FR-07: my yes or no to spin [spinId]. Only the others on it answer; once each. */
     fun answerSpin(groupId: String, spinId: String, accept: Boolean)
+
+    /**
+     * FR-07, admin only: turns the jackpot on with a max of [max], changes the max, or turns it
+     * off with 0. Not below what the pot holds ([JackpotRules.problem]); the server checks it.
+     */
+    fun setJackpot(groupId: String, max: Double)
+
+    /**
+     * FR-07-E: I'm ready for the draw of the group's full jackpot; once per pot. When everyone is
+     * ready the server draws the winner, the same for everyone.
+     */
+    fun readyForJackpot(groupId: String)
 }
 
 /** [lastSyncedAt] is null until the first full load from the server. */
@@ -215,7 +241,8 @@ class InMemoryGroupRepository(
         name: String,
         description: String,
         photoUri: String?,
-        memberIds: List<String>
+        memberIds: List<String>,
+        jackpotMax: Double
     ): String {
         val id = "g${nextId()}"
         val members = listOf(me) + memberIds.filter { it != me }
@@ -232,6 +259,7 @@ class InMemoryGroupRepository(
             messages = listOf(Message.System(nextId(), "You created the group"))
         )
         _groups.update { listOf(group) + it }
+        if (jackpotMax > 0) setJackpot(id, jackpotMax)
         return id
     }
 
@@ -359,7 +387,74 @@ class InMemoryGroupRepository(
             .firstOrNull { it.id == expenseId }
         val (paid, share) = Ledger.pay(g, expenseId, personId) ?: return@update g
         if (expense == null) return@update g
-        paid.plus(Message.Payment(nextId(), personId, expense.payer, share, expenseId, clock()))
+        // FR-07-A, as the server does it: 10% of the share into the pot, but not for a win.
+        val jackpot = g.jackpot?.takeIf { expense.method != PayMethod.JACKPOT }?.let { j ->
+            val add = JackpotRules.contributionOre(
+                (share * 100).roundToLong(),
+                (j.pot * 100).roundToLong(),
+                (j.max * 100).roundToLong()
+            ) / 100.0
+            j.copy(
+                pot = j.pot + add,
+                contributions = j.contributions + (personId to j.contributionOf(personId) + add)
+            )
+        }
+        paid.copy(jackpot = jackpot ?: g.jackpot)
+            .plus(Message.Payment(nextId(), personId, expense.payer, share, expenseId, clock()))
+    }
+
+    override fun setJackpot(groupId: String, max: Double) = update(groupId) { g ->
+        val maxOre = (max * 100).roundToLong()
+        val potOre = ((g.jackpot?.pot ?: 0.0) * 100).roundToLong()
+        if (g.createdBy != me || JackpotRules.problem(maxOre, potOre) != null) return@update g
+        if ((g.jackpot?.max ?: 0.0) == maxOre / 100.0) return@update g
+        val jackpot = when {
+            maxOre == 0L -> null
+            else -> g.jackpot?.copy(max = maxOre / 100.0)
+                ?: Jackpot(max = maxOre / 100.0, pot = 0.0)
+        }
+        val text = if (jackpot == null) {
+            "You turned off the jackpot"
+        } else {
+            "You set the jackpot to ${format(jackpot.max)}"
+        }
+        g.copy(jackpot = jackpot).plus(Message.Change(nextId(), me, text, clock()))
+    }
+
+    override fun readyForJackpot(groupId: String) = readyAs(groupId, me)
+
+    override fun deleteGroup(groupId: String) {
+        val g = group(groupId) ?: return
+        if (g.createdBy != me || Ledger.deleteProblem(g) != null) return
+        _groups.update { list -> list.filterNot { it.id == groupId } }
+    }
+
+    /**
+     * [personId] is ready, as the server takes it (jackpot.pb.js): only for a full pot, once; the
+     * last one draws the winner with an equal chance. Tests get ready for the others.
+     */
+    fun readyAs(groupId: String, personId: String) = update(groupId) { g ->
+        val j = g.jackpot?.takeIf { it.full && personId in g.members && personId !in it.ready }
+            ?: return@update g
+        val ready = j.copy(ready = j.ready + personId)
+        if (!g.members.all { it in ready.ready }) return@update g.copy(jackpot = ready)
+        val winner = g.members[Wheel.pickIndex(g.members.map { 1.0 }, random.nextDouble())]
+        val participants = (g.members + j.contributions.keys).distinct()
+        val shares = participants.associateWith { j.contributionOf(it) / j.pot }
+        val bill = Message.Expense(
+            id = nextId(),
+            from = winner,
+            title = "Jackpot",
+            total = j.pot,
+            payer = winner,
+            method = PayMethod.JACKPOT,
+            participants = participants,
+            shares = shares,
+            paid = participants.filter { it != winner && (shares[it] ?: 0.0) < 1e-9 }.toSet(),
+            timestamp = clock()
+        )
+        g.copy(jackpot = Jackpot(max = j.max, pot = 0.0, round = j.round + 1))
+            .plus(bill.copy(spin = jackpotSpin(bill)))
     }
 
     override fun sendText(groupId: String, text: String) {

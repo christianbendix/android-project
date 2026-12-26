@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -120,10 +122,72 @@ fun CreateGroupScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 5.dp)
                 )
             }
+            JackpotOption(state, viewModel::onJackpotToggle, viewModel::onJackpotChange)
             if (state.selected.isNotEmpty()) SelectedChips(state, viewModel::remove)
             InviteSection(state, viewModel)
         }
         BottomBar(state, viewModel, onCreated)
+    }
+}
+
+/** FR-07: the jackpot from the start; the admin can change it later in group info. */
+@Composable
+private fun JackpotOption(
+    state: CreateGroupUiState,
+    onToggle: (Boolean) -> Unit,
+    onMaxChange: (String) -> Unit
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.jackpot),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    stringResource(R.string.jackpot_create_sub),
+                    fontSize = 12.sp,
+                    color = Sw.colors.neutral500
+                )
+            }
+            Switch(
+                checked = state.jackpotOn,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = Sw.colors.accent400,
+                    checkedThumbColor = MaterialTheme.colorScheme.surface
+                ),
+                modifier = Modifier.testTag(CREATE_JACKPOT_SWITCH)
+            )
+        }
+        if (state.jackpotOn) {
+            Text(
+                stringResource(R.string.jackpot_max),
+                fontSize = 12.sp,
+                color = Sw.colors.neutral400,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            SwTextField(
+                value = state.jackpot,
+                onValueChange = onMaxChange,
+                placeholder = "500",
+                keyboardType = KeyboardType.Decimal,
+                isError = state.jackpotProblem != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 5.dp)
+                    .testTag(CREATE_JACKPOT_FIELD)
+            )
+            state.jackpotProblem?.let {
+                Text(
+                    it,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
     }
 }
 
@@ -380,3 +444,5 @@ private fun BottomBar(
 
 /** For UI tests. */
 const val CREATE_NAME_FIELD = "create_group_name"
+const val CREATE_JACKPOT_SWITCH = "create_group_jackpot_switch"
+const val CREATE_JACKPOT_FIELD = "create_group_jackpot_field"
