@@ -10,6 +10,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** 2026-12-26, as an expense date is stored. */
+private const val DAY = 1_798_243_200_000L
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class InMemoryGroupRepositoryTest {
     @Test
@@ -46,7 +49,8 @@ class InMemoryGroupRepositoryTest {
             ME,
             PayMethod.EVEN,
             listOf(ME, "oliver", "ida", "lucas"),
-            null
+            null,
+            date = DAY
         )
         val bill = repo.group("g2")!!.messages.filterIsInstance<Message.Expense>().last()
         assertTrue(bill.paid.isEmpty())
@@ -65,7 +69,16 @@ class InMemoryGroupRepositoryTest {
     fun coveredParticipantsStartAsPaid() = runTest {
         val repo = InMemoryGroupRepository()
         val shares = mapOf(ME to 0.5, "oliver" to 0.25, "ida" to 0.25, "lucas" to 0.0)
-        repo.postExpense("g2", "Taxi", 200.0, ME, PayMethod.EVEN, shares.keys.toList(), shares)
+        repo.postExpense(
+            "g2",
+            "Taxi",
+            200.0,
+            ME,
+            PayMethod.EVEN,
+            shares.keys.toList(),
+            shares,
+            date = DAY
+        )
         val bill = repo.group("g2")!!.messages.filterIsInstance<Message.Expense>().last()
         assertEquals(setOf("lucas"), bill.paid)
     }

@@ -31,6 +31,7 @@ import com.example.splendit.data.sync.Backoff
 import com.example.splendit.data.sync.ConnectivityObserver
 import com.example.splendit.data.sync.FixedConnectivity
 import com.example.splendit.data.sync.SyncScheduler
+import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.formatMoney
 import java.io.IOException
@@ -551,7 +552,8 @@ class OfflineGroupRepository(
         payer: String,
         method: PayMethod,
         participants: List<String>,
-        shares: Map<String, Double>?
+        shares: Map<String, Double>?,
+        date: Long
     ) {
         val amountOre = (total * 100).roundToLong()
         val now = clock()
@@ -563,7 +565,7 @@ class OfflineGroupRepository(
             amountOre = amountOre,
             payer = payer,
             method = method.name.lowercase(),
-            date = now,
+            date = date,
             participants = participants,
             shares = shares?.let { toOre(it, participants, amountOre, payer) },
             created = now
@@ -810,7 +812,8 @@ class OfflineGroupRepository(
             shares = fractions,
             paid = payments.map { it.from }.toSet() + covered,
             timestamp = created,
-            sync = sync
+            sync = sync,
+            date = ExpenseDate.day(date.takeIf { it > 0 } ?: created)
         )
     }
 

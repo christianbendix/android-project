@@ -26,13 +26,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DisplayMode
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +50,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -114,6 +125,7 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
                 modifier = Modifier.fillMaxWidth().padding(top = 5.dp).testTag(TITLE_FIELD)
             )
         }
+        DateRow(sheet, viewModel::onDateChange)
         Participants(sheet, viewModel)
         SplitSection(sheet, viewModel)
         Methods(d.method, viewModel::onMethodChange)
@@ -125,6 +137,61 @@ fun BoxScope.ExpenseSheet(sheet: ExpenseSheetUiState, viewModel: GroupViewModel)
 /** For UI tests: the fields have no visible label of their own. */
 const val AMOUNT_FIELD = "expense_amount"
 const val TITLE_FIELD = "expense_title"
+const val DATE_FIELD = "expense_date"
+const val DATE_OK = "expense_date_ok"
+
+/** FR-03: when it happened, today unless changed. Days after today can't be picked. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateRow(sheet: ExpenseSheetUiState, onPick: (Long) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column {
+        Label(stringResource(R.string.expense_date))
+        Row(
+            Modifier
+                .padding(top = 5.dp)
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.background)
+                .clickable(onClickLabel = stringResource(R.string.change_date)) { open = true }
+                .testTag(DATE_FIELD)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(sheet.dateLabel, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            SwIcon(R.drawable.ic_chevron_right, size = 14.dp, tint = Sw.colors.neutral500)
+        }
+    }
+    if (open) {
+        val latest = sheet.latestDate
+        // On a short screen the calendar is squeezed until its weekday row overlaps the
+        // first week, so start with the compact text entry (the toggle offers the calendar).
+        val short = LocalConfiguration.current.screenHeightDp < 640
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = sheet.draft.date,
+            initialDisplayMode = if (short) DisplayMode.Input else DisplayMode.Picker,
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= latest
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        state.selectedDateMillis?.let(onPick)
+                        open = false
+                    },
+                    modifier = Modifier.testTag(DATE_OK)
+                ) { Text(stringResource(R.string.ok)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { open = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        ) { DatePicker(state) }
+    }
+}
 
 @Composable
 private fun Label(text: String, modifier: Modifier = Modifier) {

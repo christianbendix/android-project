@@ -43,6 +43,8 @@ sealed interface ChatItem {
         val method: String,
         val title: String,
         val total: String,
+        /** The day it happened: "Today", "3 Dec". */
+        val dateLabel: String,
         val payerInitials: String,
         val payerLine: String,
         val shareLine: String,
@@ -80,6 +82,10 @@ data class ParticipantChip(
 data class ExpenseSheetUiState(
     val draft: ExpenseDraft,
     val currencyLabel: String,
+    /** "Today", "Yesterday", "3 Dec". */
+    val dateLabel: String,
+    /** The last day the date picker offers. */
+    val latestDate: Long,
     val amountHint: String,
     val chips: List<ParticipantChip>,
     /** "Who paid?" for an already paid bill; empty when a game picks the payer. */

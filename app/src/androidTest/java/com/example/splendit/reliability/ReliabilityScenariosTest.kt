@@ -16,6 +16,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** 2026-12-26, as an expense date is stored. */
+private const val DAY = 1_798_243_200_000L
+
 /**
  * T2-T4 for an expense added while the network is bad, on the real offline stack: Room on
  * disk, the outbox, WorkManager running SyncWorker, and the system notification. Only the
@@ -41,7 +44,8 @@ class ReliabilityScenariosTest {
         payer = ReliabilityRig.ME,
         method = PayMethod.EVEN,
         participants = rig.trip.members,
-        shares = null
+        shares = null,
+        date = DAY
     )
 
     private fun expensesOnServer(title: String) =

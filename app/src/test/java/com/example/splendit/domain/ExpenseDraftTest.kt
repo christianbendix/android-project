@@ -15,8 +15,17 @@ class ExpenseDraftTest {
         title = "Groceries",
         amount = "800",
         participants = members,
-        method = PayMethod.WHEEL
+        method = PayMethod.WHEEL,
+        date = 1_798_243_200_000L
     )
+
+    @Test
+    fun theAmountMustBeMoreThanZero() {
+        assertFalse(draft.copy(amount = "0").isValid)
+        assertFalse(draft.copy(amount = "0,00").isValid)
+        assertFalse(draft.copy(amount = "").isValid)
+        assertTrue(draft.copy(amount = "0,50").isValid)
+    }
 
     @Test
     fun equalSplitIsValid() {
