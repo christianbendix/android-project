@@ -9,6 +9,7 @@ import com.example.splendit.data.remote.HttpException
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
+import com.example.splendit.data.remote.ProfilePhotoRecord
 import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.RemoteChange
 import com.example.splendit.data.remote.RemoteRecord
@@ -58,7 +59,8 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             groupChanges = all.filterIsInstance<GroupChangeRecord>(),
             reminders = all.filterIsInstance<ReminderRecord>(),
             profileChanges = all.filterIsInstance<ProfileChangeRecord>(),
-            expenseChanges = all.filterIsInstance<ExpenseChangeRecord>()
+            expenseChanges = all.filterIsInstance<ExpenseChangeRecord>(),
+            profilePhotos = all.filterIsInstance<ProfilePhotoRecord>()
         )
     }
 
@@ -99,9 +101,22 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
         records[record.id] = record
     }
 
-    private fun store(record: RemoteRecord) {
+    /** The photos uploaded, by record id, with the phone's file they were read from. */
+    val uploadedFrom = mutableMapOf<String, String>()
+
+    override fun photoUrl(photo: ProfilePhotoRecord): String? =
+        photo.file.takeIf { it.isNotEmpty() }?.let { "https://pb.test/${photo.id}/$it" }
+
+    private fun store(incoming: RemoteRecord) {
         // A repeated id is the same record: PocketBase rejects the duplicate.
-        if (record.id in records) return
+        if (incoming.id in records) return
+        // As PocketBase does, the server names the uploaded file; the phone's path isn't kept.
+        val record = if (incoming is ProfilePhotoRecord && incoming.file.isEmpty()) {
+            uploadedFrom[incoming.id] = incoming.localPath
+            incoming.copy(file = "photo_${incoming.id}.jpg", localPath = "")
+        } else {
+            incoming
+        }
         records[record.id] = record
         live.trySend(RemoteChange.Upsert(record))
         when (record) {

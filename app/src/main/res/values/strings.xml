@@ -4,6 +4,7 @@
     <!-- Navigation -->
     <string name="home">Home</string>
     <string name="profile">Profile</string>
+    <string name="change_photo">Change your photo</string>
     <string name="tab_groups">Groups</string>
     <string name="activity">Activity</string>
     <string name="no_activity">Nothing has happened in your groups yet.</string>

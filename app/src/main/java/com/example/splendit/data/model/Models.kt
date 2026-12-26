@@ -5,7 +5,9 @@ data class Person(
     val fullName: String,
     val shortName: String,
     val initials: String,
-    val phone: String
+    val phone: String,
+    /** FR-01-B: their profile photo, or null for initials. */
+    val photoUri: String? = null
 )
 
 /** How the payer of a bill is chosen. */
@@ -124,7 +126,12 @@ data class Profile(
     val name: String = "",
     val phone: String = "",
     val sync: SyncStatus = SyncStatus.SYNCED,
-    val changeId: String? = null
+    val changeId: String? = null,
+    /** FR-01-B: my photo; a new one shows at once, from the phone, while it uploads. */
+    val photoUri: String? = null,
+    val photoSync: SyncStatus = SyncStatus.SYNCED,
+    /** The unsent photo's id, for Retry. */
+    val photoChangeId: String? = null
 )
 
 data class AppSettings(
