@@ -2,8 +2,12 @@ package com.example.splendit
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
@@ -16,7 +20,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.splendit.ui.activity.ACTIVITY_LIST
+import com.example.splendit.ui.addexpense.GROUP_PICKER
 import com.example.splendit.ui.group.BALANCE_CARD
+import com.example.splendit.ui.navigation.Routes
+import com.example.splendit.ui.navigation.tabTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -71,6 +79,55 @@ class NavigationTest {
         val layout = layouts.single()
         assertFalse("The label is cut off", layout.didOverflowHeight)
         assertEquals("The label wraps", 1, layout.lineCount)
+    }
+
+    private fun waitForTag(tag: String) = compose.waitUntil(timeoutMillis = 5_000) {
+        compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test
+    fun theBottomBarIsOnEveryTopLevelScreen_withTheActiveTabMarked() {
+        for (route in Routes.TABS) {
+            compose.onNodeWithTag(tabTag(route)).performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasTestTag(tabTag(route)) and isSelected())
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            Routes.TABS.forEach { other ->
+                val tab = compose.onNodeWithTag(tabTag(other)).assertIsDisplayed()
+                if (other == route) tab.assertIsSelected() else tab.assertIsNotSelected()
+            }
+        }
+    }
+
+    @Test
+    fun activity_listsWhatHappenedInMyGroups_andOpensTheGroup() {
+        compose.onNodeWithTag(
+            tabTag(Routes.ACTIVITY)
+        ).performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag(ACTIVITY_LIST)
+
+        val newest = "Sofie paid Mads 210 kr"
+        compose.onNodeWithTag(ACTIVITY_LIST).performScrollToNode(hasText(newest))
+        compose.onNodeWithText(newest).assertIsDisplayed().performClick()
+
+        waitForTag(BALANCE_CARD)
+        compose.onNodeWithText("Roskilde 2026").assertIsDisplayed()
+    }
+
+    @Test
+    fun addExpense_picksAGroup_thenOpensTheForm() {
+        compose.onNodeWithTag(tabTag(Routes.ADD_EXPENSE))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        waitForTag(GROUP_PICKER)
+
+        compose.onNodeWithTag(GROUP_PICKER).performScrollToNode(hasText("Kitchen K4"))
+        compose.onNodeWithText("Kitchen K4").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("New expense")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("New expense").assertIsDisplayed()
     }
 
     @Test

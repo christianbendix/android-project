@@ -4,6 +4,12 @@
     <!-- Navigation -->
     <string name="home">Home</string>
     <string name="profile">Profile</string>
+    <string name="tab_groups">Groups</string>
+    <string name="activity">Activity</string>
+    <string name="no_activity">Nothing has happened in your groups yet.</string>
+    <string name="add_expense">Add expense</string>
+    <string name="pick_a_group">Which group is it for?</string>
+    <string name="no_groups_for_expense">An expense belongs to a group. Create one first.</string>
     <string name="back">Back</string>
 
     <!-- Home -->

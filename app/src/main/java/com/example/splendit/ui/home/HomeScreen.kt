@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,13 +111,27 @@ fun HomeContent(
             ) {
                 Text(
                     stringResource(R.string.your_groups),
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
                 )
-                if (state.manyGroups) {
-                    SegmentedPills(
-                        options = HomeFilter.entries.map { it to it.label },
-                        selected = state.filter,
-                        onSelect = onFilterChange
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.manyGroups) {
+                        SegmentedPills(
+                            options = HomeFilter.entries.map { it to it.label },
+                            selected = state.filter,
+                            onSelect = onFilterChange
+                        )
+                    }
+                    // The bottom bar's middle button adds an expense now (FR-06).
+                    CircleIconButton(
+                        R.drawable.ic_plus,
+                        stringResource(R.string.create_group),
+                        onCreateGroup,
+                        size = 34.dp,
+                        modifier = Modifier.testTag(CREATE_GROUP_BUTTON)
                     )
                 }
             }
@@ -394,3 +409,6 @@ private fun HomePreview() {
         )
     }
 }
+
+/** For UI tests. */
+const val CREATE_GROUP_BUTTON = "create_group_button"
