@@ -1,11 +1,14 @@
 package com.example.splendit.data
 
 import com.example.splendit.data.remote.ExpenseRecord
+import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
 import com.example.splendit.data.remote.GroupRemote
 import com.example.splendit.data.remote.HttpException
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
+import com.example.splendit.data.remote.ProfileChangeRecord
+import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.RemoteChange
 import com.example.splendit.data.remote.RemoteRecord
 import com.example.splendit.data.remote.Snapshot
@@ -17,9 +20,13 @@ import kotlinx.coroutines.flow.flow
 
 /**
  * An in-process server with switchable failures. Records are visible to everyone (the real
- * access rules are tested on the server side); [push] plays another member's change.
+ * access rules are tested on the server side); [push] plays another member's change. Group and
+ * profile changes are applied as `pb_hooks/changes.pb.js` does.
  */
-class FakeGroupRemote(val users: List<UserRecord>) : GroupRemote {
+class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
+    var users: List<UserRecord> = users
+        private set
+
     val records = linkedMapOf<String, RemoteRecord>()
     var createCalls = 0
 
@@ -46,7 +53,10 @@ class FakeGroupRemote(val users: List<UserRecord>) : GroupRemote {
             expenses = all.filterIsInstance<ExpenseRecord>(),
             payments = all.filterIsInstance<PaymentRecord>(),
             messages = all.filterIsInstance<MessageRecord>(),
-            users = users
+            users = users,
+            groupChanges = all.filterIsInstance<GroupChangeRecord>(),
+            reminders = all.filterIsInstance<ReminderRecord>(),
+            profileChanges = all.filterIsInstance<ProfileChangeRecord>()
         )
     }
 
@@ -86,6 +96,30 @@ class FakeGroupRemote(val users: List<UserRecord>) : GroupRemote {
         if (record.id in records) return
         records[record.id] = record
         live.trySend(RemoteChange.Upsert(record))
+        when (record) {
+            is GroupChangeRecord -> apply(record)
+            is ProfileChangeRecord -> users = users.map {
+                if (it.id == record.user) {
+                    it.copy(name = record.name, phone = record.phone.ifEmpty { it.phone })
+                } else {
+                    it
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    private fun apply(change: GroupChangeRecord) {
+        val g = records[change.group] as? GroupRecord ?: return
+        val edited = when (change.kind) {
+            GroupChangeRecord.KIND_NAME -> g.copy(name = change.text)
+            GroupChangeRecord.KIND_DESCRIPTION -> g.copy(description = change.text)
+            GroupChangeRecord.KIND_ADD -> g.copy(members = (g.members + change.member).distinct())
+            GroupChangeRecord.KIND_REMOVE -> g.copy(members = g.members - change.member)
+            else -> g
+        }
+        records[g.id] = edited
+        live.trySend(RemoteChange.Upsert(edited))
     }
 
     /** Drops the realtime connection; the next [changes] call reconnects. */

@@ -26,4 +26,26 @@ sealed interface GroupEvent {
         val from: String,
         val amount: String
     ) : GroupEvent
+
+    /** The admin renamed the group, changed its description, or added or removed someone. */
+    data class GroupChanged(
+        override val groupId: String,
+        override val groupName: String,
+        /** e.g. "Sofie added Mads". */
+        val text: String
+    ) : GroupEvent
+
+    data class RemovedFromGroup(
+        override val groupId: String,
+        override val groupName: String,
+        val by: String
+    ) : GroupEvent
+
+    /** Someone asked me to pay what I owe them. */
+    data class Reminder(
+        override val groupId: String,
+        override val groupName: String,
+        val from: String,
+        val amount: String
+    ) : GroupEvent
 }

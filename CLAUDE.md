@@ -33,7 +33,12 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   PocketBase through `GroupRemote` (`data/remote/`) into that cache, applies
   realtime (SSE) changes, and clears the cache on logout. Writes go into the
   outbox table with a client-chosen id; it never sends them itself (see
-  **Sync**). `InMemoryGroupRepository`
+  **Sync**). The outbox only creates records, so an edit is a record too:
+  group edits (`group_changes`), reminders and profile edits are created like
+  any write and the server hook applies them (`backend/pb_hooks/changes.pb.js`).
+  Don't add update or delete requests to the outbox; add an edit record and
+  apply it in the hook. Until the server has it, `OfflineGroupRepository`
+  applies a pending edit itself (not a failed one). `InMemoryGroupRepository`
   with `SeedData` is only for unit tests, UI tests and previews. `domain/`
   (`Ledger`, `ExpenseDraft`, `Wheel`, `Phone`) is pure Kotlin with no Android
   types, so debt and split rules are unit tested on the JVM.
@@ -92,13 +97,15 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   use `performSemanticsAction(SemanticsActions.OnClick)`. Check locally with `adb shell wm size 480x800` and
   `adb shell wm density 240` (`reset` both afterwards).
 - **Backend** — `backend/`: PocketBase migrations (schema and access rules),
-  the `lookup` hook, and the demo seed script. A schema change is a new file in
+  the `lookup` and `changes` hooks, and the demo seed script. A schema change is a new file in
   `backend/pb_migrations/`, never an edit to one that has run. `DEMO.md` is the
   three-emulator run-through.
 - **Notifications** — `GroupNotifier` turns `GroupRepository.events` (changes
   by other members) into local notifications; tapping one opens the group via
-  `MainActivity` → `SplitwheelApp(openGroupId)`. Sync notices use their own
-  "Sync" channel (`AndroidSyncNotifier`).
+  `MainActivity` → `SplitwheelApp(openGroupId)`. `AppContainer` drops events
+  the user switched off in Profile (`NotificationSettings`, stored on the phone).
+  Sync notices use their own "Sync" channel (`AndroidSyncNotifier`) and can't
+  be switched off: they are request status feedback.
 - **Reliability tests** — JVM: `OfflineGroupRepositoryTest`,
   `OutboxSyncerTest`, `BackoffTest` and `SyncStatusViewModelTest` run on virtual
   time with `FakeDatabase` and `TestSyncScheduler`. Device:
@@ -111,7 +118,9 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
 Reliability QA status: offline reads (Room cache), persistent outbox with
 background retry and backoff (WorkManager), client ids, Pending / Synced /
 Failed chips with manual retry, offline banner, and the "sent after retrying"
-notice are built and covered by T1–T4. Not built: conflict handling (#46).
+notice are built and covered by T1–T4. Group edits, reminders and profile
+edits go through the same outbox (JVM tests in `OfflineGroupRepositoryTest`).
+Not built: conflict handling (#46).
 
 ## Conventions
 

@@ -67,7 +67,7 @@ class T1OfflineExpenseTest {
         compose.onNodeWithTag(AMOUNT_FIELD).performTextInput("840")
         compose.onNodeWithTag(TITLE_FIELD).performTextInput("Groceries")
         Espresso.closeSoftKeyboard()
-        compose.onNodeWithText("I paid — split evenly").performScrollTo().performClick()
+        compose.onNodeWithText("Already paid — split it").performScrollTo().performClick()
         compose.onNodeWithText("Send requests").performScrollTo().performClick()
 
         val posted = System.nanoTime()

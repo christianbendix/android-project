@@ -49,7 +49,12 @@ class PocketBaseGroupRemote(
             groups = groups,
             expenses = api.list(EXPENSES).mapNotNull { RecordJson.record(it) as? ExpenseRecord },
             payments = api.list(PAYMENTS).mapNotNull { RecordJson.record(it) as? PaymentRecord },
-            messages = api.list(MESSAGES).mapNotNull { RecordJson.record(it) as? MessageRecord }
+            messages = api.list(MESSAGES).mapNotNull { RecordJson.record(it) as? MessageRecord },
+            groupChanges = api.list(GROUP_CHANGES)
+                .mapNotNull { RecordJson.record(it) as? GroupChangeRecord },
+            reminders = api.list(REMINDERS).mapNotNull { RecordJson.record(it) as? ReminderRecord },
+            profileChanges = api.list(PROFILE_CHANGES)
+                .mapNotNull { RecordJson.record(it) as? ProfileChangeRecord }
         )
         snapshot.copy(users = usersById(groups.flatMap { it.members }.toSet()))
     }
@@ -84,7 +89,9 @@ class PocketBaseGroupRemote(
     }
 
     override fun changes(): Flow<RemoteChange> = realtime
-        .connect(listOf(GROUPS, EXPENSES, PAYMENTS, MESSAGES))
+        .connect(
+            listOf(GROUPS, EXPENSES, PAYMENTS, MESSAGES, GROUP_CHANGES, REMINDERS, PROFILE_CHANGES)
+        )
         .mapNotNull { message ->
             when (message) {
                 RealtimeMessage.Connected -> RemoteChange.Connected

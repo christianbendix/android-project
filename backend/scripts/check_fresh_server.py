@@ -2,8 +2,9 @@
 """Check that a brand-new server can be built from this repo and shows the right people.
 
 Starts PocketBase with an empty data folder, seeds it, and checks who each user can see.
-Then checks what 1795500000 does on a server that already exists: it upgrades the rule we
-shipped, and leaves a rule that was changed by hand alone.
+Then checks editing a group, reminders and editing a profile (1795600000 and
+pb_hooks/changes.pb.js). Then checks what 1795500000 does on a server that already exists: it
+upgrades the rule we shipped, and leaves a rule that was changed by hand alone.
 Needs `pocketbase` on the PATH (or in PB_BIN). Never touches a real server.
 
     python3 backend/scripts/check_fresh_server.py
@@ -20,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from seed_demo import PocketBase, seed  # noqa: E402
+from seed_demo import PocketBase, pid, seed  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parent.parent
 PB = os.environ.get("PB_BIN", "pocketbase")
@@ -28,7 +29,7 @@ ADDRESS = "127.0.0.1:8099"
 PASSWORD = "local-check-only"
 
 
-def names_seen_by(email):
+def login(email):
     pb = PocketBase(f"http://{ADDRESS}")
     status, body = pb.request(
         "POST",
@@ -37,6 +38,11 @@ def names_seen_by(email):
     )
     assert status == 200, body
     pb.token = body["token"]
+    return pb
+
+
+def names_seen_by(email):
+    pb = login(email)
     status, body = pb.request("GET", "/api/collections/users/records")
     assert status == 200, body
     return {user["name"].split()[0] for user in body["items"]}
@@ -60,6 +66,80 @@ def start(data, migrations):
         except OSError:
             time.sleep(0.2)
     raise AssertionError("PocketBase did not start")
+
+
+def post(pb, collection, record):
+    return pb.request("POST", f"/api/collections/{collection}/records", record)[0]
+
+
+def edits_and_reminders(admin_pb):
+    """Group edits, reminders and profile edits on the seeded Roskilde group (admin: Mads)."""
+    roskilde = pid("groskilde")
+    mads, sofie, emil, freja, clara = (pid(k) for k in ("mads", "sofie", "emil", "freja", "clara"))
+
+    def group():
+        status, body = admin_pb.request("GET", f"/api/collections/groups/records/{roskilde}")
+        assert status == 200, body
+        return body
+
+    def change(pb, by, key, kind, text="", member=""):
+        return post(pb, "group_changes", {
+            "id": pid(key), "group": roskilde, "by": by,
+            "kind": kind, "text": text, "member": member,
+        })
+
+    m = login("mads@example.com")
+    s = login("sofie@example.com")
+
+    assert change(m, mads, "cname1", "name", "Roskilde 2027") == 200
+    assert group()["name"] == "Roskilde 2027"
+    assert change(m, mads, "cadd1", "add", "Clara Juul", clara) == 200
+    assert clara in group()["members"]
+    assert "Roskilde 2027" in group_names(login("clara@example.com"))
+    assert change(m, mads, "cremove1", "remove", "Freja Dahl", freja) == 200
+    assert freja not in group()["members"]
+    f = login("freja@example.com")
+    assert "Roskilde 2027" not in group_names(f)
+    status, _ = f.request("GET", f"/api/collections/group_changes/records/{pid('cremove1')}")
+    assert status == 200, "the person removed can read the change that removed them"
+    print("OK: the admin renames the group and adds and removes members.")
+
+    # A resend of a saved change fails on its id and is not applied again.
+    assert change(m, mads, "cadd1", "add", "Clara Juul", clara) == 400
+    assert group()["members"].count(clara) == 1
+    assert change(m, mads, "cremove2", "remove", "Mads Holm", mads) == 400
+    assert mads in group()["members"]
+    assert change(m, mads, "cname2", "name", "  ") == 400
+    assert change(s, sofie, "cname3", "name", "Sofie's now") in (400, 403)
+    assert group()["name"] == "Roskilde 2027"
+    assert not admin_pb.exists("group_changes", pid("cname3"))
+    print("OK: a resend, removing the admin, an empty name and a non-admin's edit are refused.")
+
+    reminder = {"group": roskilde, "from": sofie, "to": emil, "amount_ore": 15000}
+    assert post(s, "reminders", {"id": pid("rem1"), **reminder}) == 200
+    assert login("emil@example.com").exists("reminders", pid("rem1"))
+    assert not m.exists("reminders", pid("rem1")), "only the two people see a reminder"
+    assert post(s, "reminders", {"id": pid("rem2"), **reminder, "to": pid("oliver")}) == 400
+    assert post(s, "reminders", {"id": pid("rem3"), **reminder, "to": sofie}) == 400
+    assert post(s, "reminders", {"id": pid("rem4"), **reminder, "from": mads}) in (400, 403)
+    print("OK: members remind other members; nobody else and nobody outside the group.")
+
+    e = login("emil@example.com")
+    profile = {"user": emil, "name": "Emil B. Berg", "phone": "+4520000044"}
+    assert post(e, "profile_changes", {"id": pid("pc1"), **profile}) == 200
+    status, me = e.request("GET", f"/api/collections/users/records/{emil}")
+    assert (me["name"], me["phone"]) == ("Emil B. Berg", "+4520000044"), me
+    assert post(e, "profile_changes", {"id": pid("pc2"), **profile, "phone": "+4520000002"}) == 400
+    assert post(e, "profile_changes", {"id": pid("pc3"), **profile, "user": sofie}) in (400, 403)
+    status, me = e.request("GET", f"/api/collections/users/records/{emil}")
+    assert me["phone"] == "+4520000044", "a refused change changes nothing"
+    print("OK: you change your own name and phone, not someone else's, and not to a taken one.")
+
+
+def group_names(pb):
+    status, body = pb.request("GET", "/api/collections/groups/records")
+    assert status == 200, body
+    return {g["name"] for g in body["items"]}
 
 
 def stop(server):
@@ -112,9 +192,11 @@ def main():
             }
             # Freja is only in Roskilde, so she must not see Oliver, Ida or Clara.
             assert names_seen_by("freja@example.com") == {"Freja", "Mads", "Sofie", "Emil"}
+            print("OK: a fresh server works, and people only see those they share a group with.")
+
+            edits_and_reminders(pb)
         finally:
             stop(server)
-    print("OK: a fresh server works, and people only see those they share a group with.")
 
     shipped = (
         "id = @request.auth.id || "

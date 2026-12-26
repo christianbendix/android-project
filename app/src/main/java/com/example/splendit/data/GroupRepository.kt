@@ -6,6 +6,7 @@ import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
+import com.example.splendit.data.model.Profile
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.formatMoney
 import java.util.concurrent.atomic.AtomicLong
@@ -39,6 +40,9 @@ interface GroupRepository {
     /** Sends a write that has [com.example.splendit.data.model.SyncStatus.FAILED] again. */
     fun retry(itemId: String) = Unit
 
+    /** My name and phone, with a change I made that may not have reached the server yet. */
+    val profile: StateFlow<Profile>
+
     fun person(id: String): Person
     fun group(id: String): Group?
     fun format(amount: Double): String
@@ -59,6 +63,18 @@ interface GroupRepository {
         memberIds: List<String>,
         jackpotGoal: Double?
     ): String
+
+    /**
+     * Admin only: saves the group's new [name], [description] and [members]. Each difference
+     * is sent as its own change; I always stay a member.
+     */
+    fun updateGroup(groupId: String, name: String, description: String, members: List<String>)
+
+    /** Asks [personId] to pay what they owe me in the group. Does nothing if they owe me nothing. */
+    fun remind(groupId: String, personId: String)
+
+    /** Changes my name and phone (E.164) for everyone. */
+    fun updateProfile(name: String, phone: String)
 
     fun sendText(groupId: String, text: String)
     fun sendImage(groupId: String, uri: String)
@@ -97,7 +113,9 @@ sealed interface UserLookup {
 class InMemoryGroupRepository(
     initial: List<Group> = SeedData.groups,
     override val me: String = SeedData.ME,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    /** My name and phone; the seeded person by default. UI tests pass the signed-in user's. */
+    profile: Profile? = null
 ) : GroupRepository {
     private val _groups = MutableStateFlow(initial)
     override val groups: StateFlow<List<Group>> = _groups.asStateFlow()
@@ -109,7 +127,17 @@ class InMemoryGroupRepository(
 
     private fun nextId(): String = ids.incrementAndGet().toString()
 
-    override fun person(id: String): Person = SeedData.people[id] ?: Person(id, id, id, "?", "")
+    private val _profile = MutableStateFlow(
+        profile ?: SeedData.people[me]?.let { Profile(it.fullName, it.phone) } ?: Profile()
+    )
+    override val profile: StateFlow<Profile> = _profile.asStateFlow()
+
+    override fun person(id: String): Person {
+        val seeded = SeedData.people[id] ?: Person(id, id, id, "?", "")
+        if (id != me) return seeded
+        val p = _profile.value
+        return seeded.copy(fullName = p.name, initials = Ledger.initials(p.name), phone = p.phone)
+    }
 
     override fun group(id: String): Group? = _groups.value.firstOrNull { it.id == id }
 
@@ -165,6 +193,50 @@ class InMemoryGroupRepository(
         )
         _groups.update { listOf(group) + it }
         return id
+    }
+
+    override fun updateGroup(
+        groupId: String,
+        name: String,
+        description: String,
+        members: List<String>
+    ) = update(groupId) { g ->
+        if (g.createdBy != me) return@update g
+        val kept = members.distinct().let { if (me in it) it else listOf(me) + it }
+        val notes = buildList {
+            if (name.isNotBlank() && name.trim() != g.name) {
+                add("You renamed the group to “${name.trim()}”")
+            }
+            if (description.trim() != g.description) add("You changed the description")
+            kept.filter { it !in g.members }.forEach { add("You added ${person(it).shortName}") }
+            g.members.filter { it !in kept }.forEach { add("You removed ${person(it).shortName}") }
+        }
+        val newName = name.trim().ifEmpty { g.name }
+        notes.fold(
+            g.copy(
+                name = newName,
+                initials = Ledger.initials(newName),
+                description = description.trim(),
+                members = kept
+            )
+        ) { acc, note -> acc.plus(Message.System(nextId(), note)) }
+    }
+
+    override fun remind(groupId: String, personId: String) = update(groupId) { g ->
+        val owed = Ledger.debts(g).filter { it.from == personId && it.to == me }
+            .sumOf { it.amount }
+        if (personId == me || owed < 0.005) return@update g
+        g.copy(reminded = g.reminded + (personId to clock())).plus(
+            Message.System(
+                nextId(),
+                "You reminded ${person(personId).shortName} to pay you ${format(owed)}"
+            )
+        )
+    }
+
+    override fun updateProfile(name: String, phone: String) {
+        if (name.isBlank()) return
+        _profile.value = Profile(name.trim(), phone.trim().ifEmpty { _profile.value.phone })
     }
 
     override fun sendText(groupId: String, text: String) =

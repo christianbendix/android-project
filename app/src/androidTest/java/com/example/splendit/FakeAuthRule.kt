@@ -8,6 +8,9 @@ import com.example.splendit.auth.AuthRepository
 import com.example.splendit.auth.AuthResult
 import com.example.splendit.auth.Session
 import com.example.splendit.data.InMemoryGroupRepository
+import com.example.splendit.data.InMemoryNotificationSettingsStore
+import com.example.splendit.data.NotificationSettingsStore
+import com.example.splendit.data.model.Profile
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
@@ -17,17 +20,22 @@ import org.junit.runner.Description
  * in (or out) on the seeded demo groups without the network. Declare it with a lower `order`
  * than the activity rule so it runs before the activity is launched.
  */
-class FakeAuthRule(initial: Session?) : TestWatcher() {
+class FakeAuthRule(private val initial: Session?) : TestWatcher() {
     val repository = FakeAuthRepository(initial)
     private val container =
         ApplicationProvider.getApplicationContext<SplenditApplication>().container
     private lateinit var original: AuthRepository
+    private lateinit var originalSettings: NotificationSettingsStore
 
     override fun starting(description: Description) {
         original = container.authRepository
+        originalSettings = container.notificationSettings
         container.authRepository = repository
         // Not read first: reading it would create the real one, which connects to the server.
-        container.groupRepository = InMemoryGroupRepository()
+        // My profile is the signed-in user's, so screens show the same name as the session.
+        container.groupRepository =
+            InMemoryGroupRepository(profile = initial?.let { Profile(it.name, "") })
+        container.notificationSettings = InMemoryNotificationSettingsStore()
         // The signed-in app asks for this on Android 13+; a system dialog would cover the UI.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val context = ApplicationProvider.getApplicationContext<SplenditApplication>()
@@ -40,6 +48,7 @@ class FakeAuthRule(initial: Session?) : TestWatcher() {
 
     override fun finished(description: Description) {
         container.authRepository = original
+        container.notificationSettings = originalSettings
     }
 
     class FakeAuthRepository(initial: Session?) : AuthRepository {

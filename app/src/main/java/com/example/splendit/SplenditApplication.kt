@@ -10,13 +10,16 @@ import com.example.splendit.auth.PocketBaseApi
 import com.example.splendit.auth.PocketBaseAuthRepository
 import com.example.splendit.auth.TokenCipher
 import com.example.splendit.auth.sessionDataStore
+import com.example.splendit.data.DataStoreNotificationSettings
 import com.example.splendit.data.GroupRepository
+import com.example.splendit.data.NotificationSettingsStore
 import com.example.splendit.data.OfflineGroupRepository
 import com.example.splendit.data.local.SpentItDatabase
 import com.example.splendit.data.remote.GroupRemote
 import com.example.splendit.data.remote.PocketBaseDataApi
 import com.example.splendit.data.remote.PocketBaseGroupRemote
 import com.example.splendit.data.remote.PocketBaseRealtime
+import com.example.splendit.data.settingsDataStore
 import com.example.splendit.data.sync.AndroidConnectivityObserver
 import com.example.splendit.data.sync.OutboxSyncer
 import com.example.splendit.data.sync.SyncScheduler
@@ -83,6 +86,11 @@ class AppContainer(private val context: Context, private val scope: CoroutineSco
         PocketBaseAuthRepository(PocketBaseApi(client, baseUrl), store)
         @VisibleForTesting set
 
+    /** Which notifications the user wants; Profile changes it. */
+    var notificationSettings: NotificationSettingsStore =
+        DataStoreNotificationSettings(context.settingsDataStore)
+        @VisibleForTesting set
+
     private var groups: GroupRepository? = null
 
     /**
@@ -106,7 +114,11 @@ class AppContainer(private val context: Context, private val scope: CoroutineSco
         scheduler = syncScheduler,
         connectivity = AndroidConnectivityObserver(context)
     ).also { repository ->
-        scope.launch { repository.events.collect(notifier::show) }
+        scope.launch {
+            repository.events.collect { event ->
+                if (notificationSettings.settings.first().allows(event)) notifier.show(event)
+            }
+        }
     }
 }
 

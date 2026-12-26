@@ -6,6 +6,7 @@ import com.example.splendit.data.SeedData.ME
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SplitMode
+import com.example.splendit.domain.Ledger
 import com.example.splendit.ui.group.ChatItem
 import com.example.splendit.ui.group.GamePhase
 import com.example.splendit.ui.group.GroupViewModel
@@ -176,5 +177,87 @@ class GroupViewModelTest {
         assertEquals(ME, bill.payer)
         assertEquals(0.5, bill.shares!!.getValue(ME), 1e-9)
         assertTrue("lucas" in bill.paid)
+    }
+
+    @Test
+    fun alreadyPaidBill_canBeRecordedForSomeoneElse() = runTest {
+        val (repo, vm) = setUp("g2")
+        vm.fillDraft(PayMethod.WHEEL)
+        assertTrue("a game picks the payer", vm.uiState.value.sheet!!.payerChips.isEmpty())
+
+        vm.onMethodChange(PayMethod.EVEN)
+        val chips = vm.uiState.value.sheet!!.payerChips
+        assertEquals(ME, chips.single { it.selected }.id)
+        vm.onPayerChange("ida")
+        assertEquals("Add the bill", vm.uiState.value.sheet!!.continueLabel)
+        vm.startGame()
+
+        val confirm = vm.uiState.value.game!!
+        assertEquals("Ida paid", confirm.winnerLine)
+        assertEquals("Ida gets back", confirm.getBackLabel)
+        assertEquals("300 kr", confirm.getBack)
+        vm.postExpense()
+
+        val bill = repo.group("g2")!!.messages.last() as Message.Expense
+        assertEquals("ida", bill.payer)
+        assertEquals(PayMethod.EVEN, bill.method)
+        val debts = Ledger.debts(repo.group("g2")!!)
+        // My 100 kr quarter, less the 80 kr Ida still owed me from before.
+        assertEquals(20.0, debts.single { it.from == ME && it.to == "ida" }.amount, 1e-9)
+    }
+
+    @Test
+    fun balancesShowEveryone_andWhoOwesWhom() = runTest {
+        val (_, vm) = setUp("g2")
+        assertNull(vm.uiState.value.balances)
+
+        vm.openBalances()
+
+        val balances = vm.uiState.value.balances!!
+        // Kitchen K4: I paid 320 for four; Oliver paid me back, Ida and Lucas owe me 80 each.
+        assertEquals("are owed 160 kr", balances.rows.first().line)
+        assertEquals(ME, balances.rows.first().id)
+        assertEquals(4, balances.rows.size)
+        assertEquals("is settled up", balances.rows.single { it.id == "oliver" }.line)
+        assertEquals(
+            setOf("Ida owes you 80 kr", "Lucas owes you 80 kr"),
+            balances.debts.map { it.line }.toSet()
+        )
+        assertTrue(balances.debts.all { it.remindLabel == "Remind" && it.canRemind })
+
+        vm.closeBalances()
+        assertNull(vm.uiState.value.balances)
+    }
+
+    @Test
+    fun whatIOwe_hasNoRemindButton() = runTest {
+        val (_, vm) = setUp("g1")
+        vm.openBalances()
+
+        val mine = vm.uiState.value.balances!!.debts.single { it.from == ME }
+        assertEquals("You owe Mads 210 kr", mine.line)
+        assertNull(mine.remindLabel)
+    }
+
+    @Test
+    fun remind_isSentOnce_thenRestsUntilLater() = runTest {
+        var now = 1_000_000L
+        val repo = InMemoryGroupRepository(clock = { now })
+        val handle = SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2"))
+        val vm = GroupViewModel(repo, handle, Random(42), clock = { now })
+        vm.openBalances()
+
+        vm.remind("ida")
+
+        fun ida() = vm.uiState.value.balances!!.debts.single { it.from == "ida" }
+        assertEquals("Reminded", ida().remindLabel)
+        assertFalse(ida().canRemind)
+        val notes = repo.group("g2")!!.messages.filterIsInstance<Message.System>()
+        assertEquals("You reminded Ida to pay you 80 kr", notes.last().text)
+
+        now += GroupViewModel.REMIND_AGAIN_MILLIS
+        vm.closeBalances()
+        vm.openBalances()
+        assertTrue(ida().canRemind)
     }
 }

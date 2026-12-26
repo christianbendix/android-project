@@ -21,7 +21,9 @@ data class ExpenseDraft(
     /** Raw text the user is typing into a split row, kept until the field loses focus. */
     val typed: Map<String, String> = emptyMap(),
     /** Participants whose share [me] has taken over. */
-    val covered: Set<String> = emptySet()
+    val covered: Set<String> = emptySet(),
+    /** Who already paid the bill, for [PayMethod.EVEN]. The games pick the payer instead. */
+    val paidBy: String = me
 ) {
     val amountValue: Double get() = amount.replace(',', '.').toDoubleOrNull() ?: 0.0
 
@@ -77,6 +79,8 @@ data class ExpenseDraft(
         current[personId] = 0.0
         return copy(custom = current, covered = covered + personId)
     }
+
+    fun withPayer(personId: String): ExpenseDraft = copy(paidBy = personId)
 
     fun withSplit(mode: SplitMode): ExpenseDraft = copy(
         split = mode,

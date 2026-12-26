@@ -1,0 +1,253 @@
+package com.example.splendit.ui.editgroup
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.splendit.R
+import com.example.splendit.data.model.Person
+import com.example.splendit.ui.components.AccentOutlineButton
+import com.example.splendit.ui.components.Avatar
+import com.example.splendit.ui.components.CircleIconButton
+import com.example.splendit.ui.components.FadeDivider
+import com.example.splendit.ui.components.PrimaryButton
+import com.example.splendit.ui.components.ScreenHeader
+import com.example.splendit.ui.components.SwTextField
+import com.example.splendit.ui.components.Tag
+import com.example.splendit.ui.theme.Sw
+
+@Composable
+fun EditGroupScreen(
+    onBack: () -> Unit,
+    viewModel: EditGroupViewModel = viewModel(factory = EditGroupViewModel.Factory)
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    EditGroupContent(
+        state,
+        EditGroupActions(
+            onBack = onBack,
+            onNameChange = viewModel::onNameChange,
+            onDescriptionChange = viewModel::onDescriptionChange,
+            onLookupChange = viewModel::onLookupChange,
+            onLookup = viewModel::addLookup,
+            onAdd = viewModel::add,
+            onRemove = viewModel::remove,
+            onSave = { if (viewModel.save()) onBack() }
+        )
+    )
+}
+
+/** What the screen can ask for; empty defaults keep previews short. */
+data class EditGroupActions(
+    val onBack: () -> Unit = {},
+    val onNameChange: (String) -> Unit = {},
+    val onDescriptionChange: (String) -> Unit = {},
+    val onLookupChange: (String) -> Unit = {},
+    val onLookup: () -> Unit = {},
+    val onAdd: (String) -> Unit = {},
+    val onRemove: (String) -> Unit = {},
+    val onSave: () -> Unit = {}
+)
+
+/** For UI tests. */
+const val GROUP_NAME_FIELD = "edit_group_name"
+const val GROUP_LOOKUP_FIELD = "edit_group_lookup"
+
+@Composable
+fun EditGroupContent(state: EditGroupUiState, actions: EditGroupActions) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
+    ) {
+        ScreenHeader(
+            title = stringResource(if (state.isAdmin) R.string.edit_group else R.string.group_info),
+            onBack = actions.onBack
+        )
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            item { Details(state, actions) }
+            item {
+                Text(
+                    stringResource(R.string.members_count, state.members.size),
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            item {
+                Column(
+                    Modifier
+                        .shadow(1.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    state.members.forEachIndexed { i, m ->
+                        if (i > 0) FadeDivider()
+                        MemberRow(m, actions.onRemove)
+                    }
+                }
+            }
+            if (state.isAdmin) {
+                item { AddMembers(state, actions) }
+            } else {
+                item {
+                    Text(
+                        stringResource(R.string.only_admin_edits, state.adminName),
+                        fontSize = 12.sp,
+                        color = Sw.colors.neutral500
+                    )
+                }
+            }
+        }
+        if (state.isAdmin) {
+            PrimaryButton(
+                stringResource(R.string.save),
+                actions.onSave,
+                enabled = state.canSave,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun Details(state: EditGroupUiState, actions: EditGroupActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Label(stringResource(R.string.group_name))
+        if (state.isAdmin) {
+            SwTextField(
+                value = state.name,
+                onValueChange = actions.onNameChange,
+                placeholder = "Roskilde 2026",
+                modifier = Modifier.fillMaxWidth().testTag(GROUP_NAME_FIELD)
+            )
+        } else {
+            Text(state.name, fontSize = 16.sp)
+        }
+        Label(stringResource(R.string.group_description), Modifier.padding(top = 8.dp))
+        if (state.isAdmin) {
+            SwTextField(
+                value = state.description,
+                onValueChange = actions.onDescriptionChange,
+                placeholder = "What's the group for?",
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            Text(
+                state.description.ifBlank { stringResource(R.string.no_description) },
+                fontSize = 14.sp,
+                color = if (state.description.isBlank()) {
+                    Sw.colors.neutral500
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemberRow(member: MemberItem, onRemove: (String) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Avatar(member.initials, size = 34.dp, fontSize = 11.sp)
+        Text(member.name, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        member.tag?.let { Tag(it) }
+        if (member.removable) {
+            CircleIconButton(
+                R.drawable.ic_close,
+                stringResource(R.string.remove_member, member.name),
+                onClick = { onRemove(member.id) },
+                size = 30.dp
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddMembers(state: EditGroupUiState, actions: EditGroupActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(stringResource(R.string.add_members), style = MaterialTheme.typography.titleMedium)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SwTextField(
+                value = state.lookup,
+                onValueChange = actions.onLookupChange,
+                placeholder = "+45 12 34 56 78 or email",
+                keyboardType = KeyboardType.Email,
+                onDone = actions.onLookup,
+                modifier = Modifier.weight(1f).testTag(GROUP_LOOKUP_FIELD)
+            )
+            AccentOutlineButton(
+                stringResource(R.string.add),
+                actions.onLookup,
+                enabled = state.canLookup
+            )
+        }
+        state.lookupError?.let {
+            Text(stringResource(it), fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+        }
+        if (state.suggestions.isNotEmpty()) {
+            Label(stringResource(R.string.people_you_know))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.suggestions.forEach { p -> Suggestion(p, actions.onAdd) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Suggestion(person: Person, onAdd: (String) -> Unit) {
+    AccentOutlineButton(
+        person.fullName,
+        onClick = { onAdd(person.id) },
+        icon = R.drawable.ic_plus
+    )
+}
+
+@Composable
+private fun Label(text: String, modifier: Modifier = Modifier) {
+    Text(text, fontSize = 12.sp, color = Sw.colors.neutral400, modifier = modifier)
+}

@@ -1,0 +1,98 @@
+package com.example.splendit
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.splendit.ui.editgroup.GROUP_NAME_FIELD
+import com.example.splendit.ui.group.BALANCES_SHEET
+import com.example.splendit.ui.group.GROUP_INFO
+import com.example.splendit.ui.profile.EDIT_NAME_FIELD
+import com.example.splendit.ui.profile.EDIT_PHONE_FIELD
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Group info and editing, everyone's balance with reminders, and editing the profile. */
+@RunWith(AndroidJUnit4::class)
+class GroupEditingTest {
+    @get:Rule(order = 0)
+    val auth = FakeAuthRule(FakeAuthRule.TEST_USER)
+
+    @get:Rule(order = 1)
+    val compose = createAndroidComposeRule<MainActivity>()
+
+    private fun waitFor(text: String) = compose.waitUntil(timeoutMillis = 5_000) {
+        compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun openGroup(name: String) {
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(name))
+        // Opening the group isn't under test; the first tap after start was once lost on CI.
+        compose.onNodeWithText(name).performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("Expense")
+    }
+
+    @Test
+    fun aMemberSeesTheGroupButOnlyTheAdminCanChangeIt() {
+        openGroup("Roskilde 2026")
+
+        compose.onNodeWithTag(GROUP_INFO).performClick()
+        waitFor("Group info")
+
+        compose.onNodeWithText("Only Mads Holm, the admin, can change the group.")
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithText("Save").assertDoesNotExist()
+    }
+
+    @Test
+    fun theAdminRenamesTheGroup_andTheChatSaysSo() {
+        openGroup("Kitchen K4")
+
+        compose.onNodeWithTag(GROUP_INFO).performClick()
+        waitFor("Edit group")
+        compose.onNodeWithTag(GROUP_NAME_FIELD).performTextReplacement("Kitchen K5")
+        compose.onNodeWithText("Save").performClick()
+
+        waitFor("You renamed the group to “Kitchen K5”")
+        compose.onNodeWithText("Kitchen K5").assertIsDisplayed()
+    }
+
+    @Test
+    fun balancesListWhoOwesMe_andRemindTellsThem() {
+        openGroup("Kitchen K4")
+
+        compose.onNodeWithText("You're owed 160 kr in this group").performClick()
+        compose.onNodeWithTag(BALANCES_SHEET).performScrollToNode(hasText("Ida owes you 80 kr"))
+        compose.onNodeWithText("Ida owes you 80 kr").assertIsDisplayed()
+        compose.onAllNodes(hasText("Remind") and hasClickAction()).onFirst().performClick()
+
+        waitFor("Reminded")
+    }
+
+    @Test
+    fun editingTheProfileShowsTheNewName() {
+        compose.onNodeWithText("Profile").performClick()
+        waitFor("Edit profile")
+
+        compose.onNodeWithText("Edit profile").performClick()
+        compose.onNodeWithTag(EDIT_NAME_FIELD).performTextReplacement("Test Person")
+        compose.onNodeWithTag(EDIT_PHONE_FIELD).performTextReplacement("12 34 56 78")
+        compose.onNodeWithText("Save").performClick()
+
+        waitFor("Test Person")
+        compose.onNodeWithText("+4512345678").assertIsDisplayed()
+    }
+}
