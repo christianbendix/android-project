@@ -92,7 +92,7 @@ fun ActivityContent(
         items(state.items, key = { it.key }) { item ->
             ActivityRow(item, onClick = {
                 onOpenGroup(item.groupId)
-            }, onRetry = { onRetry(item.id) })
+            }, onRetry = { onRetry(item.retryId) })
         }
     }
 }
@@ -114,6 +114,7 @@ private fun ActivityRow(item: ActivityItem, onClick: () -> Unit, onRetry: () -> 
             ActivityKind.PAYMENT -> R.drawable.ic_check
             ActivityKind.CHANGE -> R.drawable.ic_home
             ActivityKind.REMINDER -> R.drawable.ic_bell
+            ActivityKind.SPIN -> R.drawable.ic_wheel
         }
         Box(
             Modifier

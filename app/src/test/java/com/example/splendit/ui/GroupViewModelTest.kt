@@ -2,19 +2,21 @@ package com.example.splendit.ui
 
 import androidx.lifecycle.SavedStateHandle
 import com.example.splendit.data.InMemoryGroupRepository
+import com.example.splendit.data.InMemorySeenSpins
 import com.example.splendit.data.SeedData
 import com.example.splendit.data.SeedData.ME
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
+import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.data.model.SplitMode
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
+import com.example.splendit.domain.Wheel
 import com.example.splendit.ui.group.GamePhase
 import com.example.splendit.ui.group.GroupViewModel
 import com.example.splendit.ui.group.TransactionItem
 import com.example.splendit.ui.navigation.Routes
 import java.util.TimeZone
-import kotlin.random.Random
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -44,7 +46,7 @@ class GroupViewModelTest {
                 Routes.ARG_OPEN_EXPENSE to openExpense
             )
         )
-        return repo to GroupViewModel(repo, handle, Random(42))
+        return repo to GroupViewModel(repo, handle)
     }
 
     private fun GroupViewModel.fillDraft(method: PayMethod) {
@@ -88,7 +90,6 @@ class GroupViewModelTest {
         val vm = GroupViewModel(
             repo,
             SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2")),
-            Random(42),
             clock = { now }
         )
         fun post(title: String, date: Long) {
@@ -109,6 +110,7 @@ class GroupViewModelTest {
             when (it) {
                 is TransactionItem.Bill -> it.title
                 is TransactionItem.Settlement -> it.line
+                is TransactionItem.SpinRequest -> it.title
             }
         }
         assertEquals(
@@ -181,9 +183,9 @@ class GroupViewModelTest {
 
         vm.fillDraft(PayMethod.WHEEL)
         vm.startGame()
-        vm.play()
-        advanceTimeBy(GroupViewModel.SPIN_MILLIS + 1)
-        vm.postExpense()
+        val spinId = vm.uiState.value.transactions.filterIsInstance<TransactionItem.SpinRequest>()
+            .single().id
+        listOf("oliver", "ida", "lucas").forEach { repo.answerSpinAs("g2", spinId, it, true) }
         val spin = vm.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
             .first { it.method == "SPIN" }
         assertFalse("a spin's result can't be changed", spin.canEdit)
@@ -215,44 +217,178 @@ class GroupViewModelTest {
     }
 
     @Test
-    fun wheelSpinsThenPostsBillWithTheWinnerAsPayer() = runTest {
+    fun aSpin_isARequest_notADraw_andCountsInNoBalance() = runTest {
         val (repo, vm) = setUp("g2")
+        val before = Ledger.debts(repo.group("g2")!!)
         vm.fillDraft(PayMethod.WHEEL)
+        assertEquals("Ask everyone to spin", vm.uiState.value.sheet!!.continueLabel)
+
         vm.startGame()
+
+        assertNull("nothing is drawn on the phone", vm.uiState.value.game)
         assertNull(vm.uiState.value.sheet)
-        assertEquals(GamePhase.READY, vm.uiState.value.game!!.phase)
-
-        vm.play()
-        val spinning = vm.uiState.value.game!!
-        assertEquals(GamePhase.BUSY, spinning.phase)
-        assertTrue(spinning.rotation >= 360f * 7)
-        val winner = spinning.winner!!
-
-        advanceTimeBy(GroupViewModel.SPIN_MILLIS + 1)
-        runCurrent()
-        assertEquals(GamePhase.DONE, vm.uiState.value.game!!.phase)
-        assertEquals(3, vm.uiState.value.game!!.owes.size)
-
-        vm.postExpense()
-        assertNull(vm.uiState.value.game)
-        val bill = repo.group("g2")!!.messages.last() as Message.Expense
-        assertEquals(winner, bill.payer)
-        assertEquals(400.0, bill.total, 0.0)
-        assertEquals(PayMethod.WHEEL, bill.method)
+        val request = vm.uiState.value.transactions.first() as TransactionItem.SpinRequest
+        assertEquals("Dinner", request.title)
+        assertEquals("You asked to spin for it", request.line)
+        assertTrue(request.waiting, request.waiting.startsWith("Waiting for Oliver, Ida and Lucas"))
+        assertEquals("You 25% · Oliver 25% · Ida 25% · Lucas 25%", request.segments)
+        assertFalse("I agreed by asking", request.canAnswer)
+        assertEquals("in no balance", before, Ledger.debts(repo.group("g2")!!))
     }
 
     @Test
-    fun closingTheGameReturnsToTheSheetAndStopsTheSpin() = runTest {
-        val (_, vm) = setUp("g2")
+    fun whenAllSayYes_theDrawPlaysByItselfOnce_landsOnThePayer_andCanBeWatchedAgain() = runTest {
+        val (repo, vm) = setUp("g2")
+        val seen = InMemorySeenSpins()
+        val handle = SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2"))
+        val watcher = GroupViewModel(repo, handle, seen)
+        vm.fillDraft(PayMethod.WHEEL)
+        vm.onSplitModeChange(SplitMode.PERCENT)
+        vm.onSlide("lucas", 70f)
+        vm.startGame()
+        val spinId = vm.uiState.value.transactions.filterIsInstance<TransactionItem.SpinRequest>()
+            .single().id
+        repo.answerSpinAs("g2", spinId, "oliver", true)
+        repo.answerSpinAs("g2", spinId, "ida", true)
+        runCurrent()
+        assertNull("not until everyone agrees", watcher.uiState.value.game)
+        repo.answerSpinAs("g2", spinId, "lucas", true)
+        runCurrent()
+
+        val bill = repo.group("g2")!!.messages.single { it.id == spinId } as Message.Expense
+        val drawn = bill.spin!!
+        assertEquals(SpinStatus.DRAWN, drawn.status)
+        assertEquals(drawn.winner, bill.payer)
+        assertEquals(PayMethod.WHEEL, bill.method)
+        val playing = watcher.uiState.value.game!!
+        assertTrue(playing.replay)
+        assertEquals(GamePhase.BUSY, playing.phase)
+        assertEquals(bill.payer, playing.winner)
+        assertEquals("the segments are the shares", drawn.weights, playing.wheelWeights)
+        assertEquals(0.7, playing.wheelWeights[3] / playing.wheelWeights.sum(), 1e-9)
+
+        advanceTimeBy(GroupViewModel.SPIN_START_MILLIS + 1)
+        runCurrent()
+        val rotation = watcher.uiState.value.game!!.rotation
+        assertTrue(rotation >= 360f * 7)
+        // The pointer (12 o'clock) ends inside the payer's slice.
+        val segment = Wheel.segments(playing.participants, playing.wheelWeights)
+            .single { it.id == bill.payer }
+        val under = (360f - rotation % 360f) % 360f
+        assertTrue(
+            "$under in $segment",
+            under in segment.startAngle..(segment.startAngle + segment.sweep)
+        )
+
+        advanceTimeBy(GroupViewModel.SPIN_MILLIS + 1)
+        runCurrent()
+        assertEquals(GamePhase.DONE, watcher.uiState.value.game!!.phase)
+        watcher.closeGame()
+        assertNull(watcher.uiState.value.game)
+        assertNull("watching is not adding an expense", watcher.uiState.value.sheet)
+
+        val again = GroupViewModel(repo, handle, seen)
+        runCurrent()
+        assertNull("it plays by itself only once", again.uiState.value.game)
+        val card = again.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+            .single { it.id == spinId }
+        assertTrue(card.canWatch)
+        assertFalse(card.canEdit)
+        again.watchSpin(spinId)
+        advanceTimeBy(GroupViewModel.SPIN_START_MILLIS + 1)
+        runCurrent()
+        assertEquals("the same stop every time", rotation, again.uiState.value.game!!.rotation)
+        assertEquals(bill.payer, again.uiState.value.game!!.winner)
+    }
+
+    @Test
+    fun aNo_fallsBackToTheNormalSplit_paidByWhoAsked_andNothingPlays() = runTest {
+        val (repo, vm) = setUp("g2")
         vm.fillDraft(PayMethod.WHEEL)
         vm.startGame()
-        vm.play()
+        val spinId = vm.uiState.value.transactions.filterIsInstance<TransactionItem.SpinRequest>()
+            .single().id
+        repo.answerSpinAs("g2", spinId, "oliver", true)
+
+        repo.answerSpinAs("g2", spinId, "ida", false)
+        runCurrent()
+
+        assertNull(vm.uiState.value.game)
+        fun bill() = vm.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+            .single { it.id == spinId }
+        assertEquals("SPLIT", bill().method)
+        assertEquals("You pay the bill", bill().payerLine)
+        assertEquals("Ida said no to the spin, so it's split as usual", bill().spinNote)
+        assertFalse(bill().canWatch)
+        // Now it counts: Ida's 100 kr quarter on top of the 80 kr she owed me.
+        val debts = Ledger.debts(repo.group("g2")!!)
+        assertEquals(180.0, debts.single { it.from == "ida" && it.to == ME }.amount, 1e-9)
+
+        repo.answerSpinAs("g2", spinId, "lucas", true)
+        assertEquals("a late answer changes nothing", "SPLIT", bill().method)
+    }
+
+    @Test
+    fun aSpinNotEveryoneAgreesTo_inADay_isSplitAsUsual() = runTest {
+        val (repo, vm) = setUp("g2")
+        vm.fillDraft(PayMethod.WHEEL)
+        vm.startGame()
+        val spinId = vm.uiState.value.transactions.filterIsInstance<TransactionItem.SpinRequest>()
+            .single().id
+
+        repo.expireSpin("g2", spinId)
+
+        val bill = vm.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+            .single { it.id == spinId }
+        assertEquals(
+            "Not everyone agreed to the spin in 24 hours, so it's split as usual",
+            bill.spinNote
+        )
+    }
+
+    @Test
+    fun someoneElsesSpin_isMineToAnswer_once() = runTest {
+        val spin = Message.Spin(
+            id = "s1",
+            from = "oliver",
+            title = "Pizza",
+            total = 300.0,
+            participants = listOf(ME, "oliver", "ida"),
+            shares = null,
+            status = SpinStatus.PENDING,
+            answers = mapOf("oliver" to true),
+            timestamp = 1_000,
+            date = ExpenseDate.day(1_000)
+        )
+        val groups = SeedData.groups.map {
+            if (it.id == "g2") it.copy(messages = it.messages + spin) else it
+        }
+        val repo = InMemoryGroupRepository(initial = groups)
+        val vm = GroupViewModel(repo, SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2")))
+        fun card() = vm.uiState.value.transactions
+            .filterIsInstance<TransactionItem.SpinRequest>()
+            .single()
+        assertTrue(card().canAnswer)
+        assertEquals("Oliver wants to spin for it", card().line)
+        assertTrue(card().waiting, card().waiting.startsWith("If anyone says no"))
+
+        vm.answerSpin("s1", true)
+
+        assertFalse(card().canAnswer)
+        assertEquals("You said yes", card().myAnswer)
+        assertTrue(card().waiting, card().waiting.startsWith("Waiting for Ida"))
+        vm.answerSpin("s1", false)
+        assertEquals("one answer each", "You said yes", card().myAnswer)
+    }
+
+    @Test
+    fun closingTheConfirmStepReturnsToTheSheet() = runTest {
+        val (_, vm) = setUp("g2")
+        vm.fillDraft(PayMethod.EVEN)
+        vm.startGame()
         vm.closeGame()
         assertNull(vm.uiState.value.game)
         assertNotNull(vm.uiState.value.sheet)
-        advanceTimeBy(GroupViewModel.SPIN_MILLIS + 1)
-        runCurrent()
-        assertNull(vm.uiState.value.game)
     }
 
     @Test
@@ -343,7 +479,7 @@ class GroupViewModelTest {
             var now = 1_798_243_200_000L + (9 * 60 + 30) * 60_000L
             val repo = InMemoryGroupRepository(clock = { now })
             val handle = SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2"))
-            val vm = GroupViewModel(repo, handle, Random(42), clock = { now })
+            val vm = GroupViewModel(repo, handle, clock = { now })
             vm.openBalances()
             fun ida() = vm.uiState.value.balances!!.debts.single { it.from == "ida" }
             fun reopen() {
@@ -395,7 +531,6 @@ class GroupViewModelTest {
         val vm = GroupViewModel(
             repo,
             SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2")),
-            Random(42),
             clock = { now }
         )
         vm.fillDraft(PayMethod.EVEN)

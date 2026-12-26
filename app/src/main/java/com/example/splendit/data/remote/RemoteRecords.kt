@@ -26,6 +26,49 @@ sealed interface RemoteRecord {
 data class UserRecord(val id: String, val name: String, val phone: String, val email: String = "")
 
 /**
+ * FR-07: a request to let the wheel pick who pays. The app creates it pending; the server sets
+ * [status] ("pending", "drawn", "fallback"), [winner], [expense] (the spin's own id) and, for a
+ * fallback, [reason] ("declined" or "timeout") and [decliner]. Shares are øre, null for equal.
+ */
+data class SpinRecord(
+    override val id: String,
+    val group: String,
+    val creator: String,
+    val title: String,
+    val amountOre: Long,
+    val date: Long,
+    val participants: List<String>,
+    val shares: Map<String, Long>?,
+    val status: String = STATUS_PENDING,
+    val winner: String = "",
+    val expense: String = "",
+    val reason: String = "",
+    val decliner: String = "",
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = SPINS
+
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_DRAWN = "drawn"
+        const val STATUS_FALLBACK = "fallback"
+        const val REASON_DECLINED = "declined"
+    }
+}
+
+/** FR-07: a participant's yes or no to a spin. */
+data class SpinResponseRecord(
+    override val id: String,
+    val group: String,
+    val spin: String,
+    val user: String,
+    val accept: Boolean,
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = SPIN_RESPONSES
+}
+
+/**
  * FR-01-B: a profile photo. Create-only like every write: a user's photo is their latest record.
  * [file] is the server's file name (empty until it has it); [localPath] is the copy in the app's
  * storage that the outbox uploads, kept so a queued photo survives the app being killed.
@@ -176,6 +219,8 @@ const val REMINDERS = "reminders"
 const val PROFILE_CHANGES = "profile_changes"
 const val EXPENSE_CHANGES = "expense_changes"
 const val PROFILE_PHOTOS = "profile_photos"
+const val SPINS = "spins"
+const val SPIN_RESPONSES = "spin_responses"
 
 /** Everything the signed-in user can read, as returned by a full reload. */
 data class Snapshot(
@@ -188,11 +233,13 @@ data class Snapshot(
     val reminders: List<ReminderRecord> = emptyList(),
     val profileChanges: List<ProfileChangeRecord> = emptyList(),
     val expenseChanges: List<ExpenseChangeRecord> = emptyList(),
-    val profilePhotos: List<ProfilePhotoRecord> = emptyList()
+    val profilePhotos: List<ProfilePhotoRecord> = emptyList(),
+    val spins: List<SpinRecord> = emptyList(),
+    val spinResponses: List<SpinResponseRecord> = emptyList()
 ) {
     val records: List<RemoteRecord>
         get() = groups + expenses + payments + messages + groupChanges + reminders +
-            profileChanges + expenseChanges + profilePhotos
+            profileChanges + expenseChanges + profilePhotos + spins + spinResponses
 }
 
 /** Converts between [RemoteRecord]s and PocketBase's JSON. */
@@ -300,6 +347,32 @@ object RecordJson {
             created = time(json.optString("created"))
         )
 
+        SPINS -> SpinRecord(
+            id = json.getString("id"),
+            group = json.optString("group"),
+            creator = json.optString("creator"),
+            title = json.optString("title"),
+            amountOre = json.optLong("amount_ore"),
+            date = time(json.optString("date")),
+            participants = json.optJSONArray("participants").strings(),
+            shares = shares(json),
+            status = json.optString("status").ifEmpty { SpinRecord.STATUS_PENDING },
+            winner = json.optString("winner"),
+            expense = json.optString("expense"),
+            reason = json.optString("reason"),
+            decliner = json.optString("decliner"),
+            created = time(json.optString("created"))
+        )
+
+        SPIN_RESPONSES -> SpinResponseRecord(
+            id = json.getString("id"),
+            group = json.optString("group"),
+            spin = json.optString("spin"),
+            user = json.optString("user"),
+            accept = json.optBoolean("accept"),
+            created = time(json.optString("created"))
+        )
+
         PROFILE_PHOTOS -> ProfilePhotoRecord(
             id = json.getString("id"),
             user = json.optString("user"),
@@ -380,6 +453,28 @@ object RecordJson {
             .put("user", record.user)
             .put("name", record.name)
             .put("phone", record.phone)
+
+        is SpinRecord -> JSONObject()
+            .put("id", record.id)
+            .put("group", record.group)
+            .put("creator", record.creator)
+            .put("title", record.title)
+            .put("amount_ore", record.amountOre)
+            .put("date", if (record.date > 0) format(record.date) else "")
+            .put("participants", JSONArray(record.participants))
+            .put("shares", record.shares?.let { JSONObject(it) } ?: JSONObject.NULL)
+            .put("status", record.status)
+            .put("winner", record.winner)
+            .put("expense", record.expense)
+            .put("reason", record.reason)
+            .put("decliner", record.decliner)
+
+        is SpinResponseRecord -> JSONObject()
+            .put("id", record.id)
+            .put("group", record.group)
+            .put("spin", record.spin)
+            .put("user", record.user)
+            .put("accept", record.accept)
 
         // Sent as multipart with the file (GroupRemote.create); this is the outbox's copy.
         is ProfilePhotoRecord -> JSONObject()

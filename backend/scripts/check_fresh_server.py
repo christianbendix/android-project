@@ -57,7 +57,9 @@ def start(data, migrations):
         stdout=subprocess.DEVNULL,
     )
     server = subprocess.Popen(
-        [PB, "serve", "--http", ADDRESS, "--hooksDir", str(BACKEND / "pb_hooks"), *dirs]
+        # No hook watching: an edit during a run would restart the server under the checks.
+        [PB, "serve", "--http", ADDRESS, "--hooksDir", str(BACKEND / "pb_hooks"),
+         "--hooksWatch=false", *dirs]
     )
     for _ in range(50):
         assert server.poll() is None, "PocketBase stopped: see the error above."
@@ -234,6 +236,101 @@ def expense_changes(admin_pb):
     print("OK: a paid expense can't change; an unpaid one is deleted and can't be paid.")
 
 
+def spins(admin_pb):
+    """FR-07, 1795900000: consent, one server-side draw, decline and 24-hour fallbacks."""
+    roskilde = pid("groskilde")
+    mads, sofie, emil = (pid(k) for k in ("mads", "sofie", "emil"))
+    m, s, e = (login(f"{k}@example.com") for k in ("mads", "sofie", "emil"))
+    everyone = [mads, sofie, emil]
+
+    def spin(key, participants=everyone, shares=None, **extra):
+        return post(m, "spins", {
+            "id": pid(key), "group": roskilde, "creator": mads, "title": "Firewood",
+            "amount_ore": 30000, "date": "2026-12-20 00:00:00.000Z",
+            "participants": participants, "shares": shares, "status": "pending", **extra,
+        })
+
+    def answer(pb, user, key, target, accept):
+        return post(pb, "spin_responses", {
+            "id": pid(key), "group": roskilde, "spin": pid(target), "user": user, "accept": accept,
+        })
+
+    def record(collection, key):
+        status, body = admin_pb.request("GET", f"/api/collections/{collection}/records/{pid(key)}")
+        assert status == 200, body
+        return body
+
+    assert spin("sp1") == 200
+    assert record("spins", "sp1")["status"] == "pending"
+    assert answer(m, mads, "an0", "sp1", True) == 400, "the creator has already agreed"
+    assert answer(s, sofie, "an1", "sp1", True) == 200
+    assert record("spins", "sp1")["status"] == "pending", "Emil hasn't answered"
+    assert not admin_pb.exists("expenses", pid("sp1")), "a pending spin is no expense yet"
+    assert answer(e, emil, "an2", "sp1", True) == 200
+    done = record("spins", "sp1")
+    assert done["status"] == "drawn" and done["winner"] in everyone, done
+    bill = record("expenses", "sp1")
+    assert (bill["method"], bill["payer"], bill["amount_ore"]) == ("wheel", done["winner"], 30000)
+    assert answer(s, sofie, "an3", "sp1", True) == 400, "one answer each"
+    assert record("spins", "sp1")["winner"] == done["winner"], "no re-spin"
+    print("OK: once everyone agrees, the server draws once and the bill is the drawn person's.")
+
+    assert spin("sp2") == 200
+    assert answer(s, sofie, "an4", "sp2", False) == 200
+    fell = record("spins", "sp2")
+    assert (fell["status"], fell["reason"], fell["decliner"]) == ("fallback", "declined", sofie)
+    bill = record("expenses", "sp2")
+    assert (bill["method"], bill["payer"]) == ("even", mads), "the creator pays, split as chosen"
+    assert answer(e, emil, "an5", "sp2", True) == 200, "a late answer is kept"
+    assert record("spins", "sp2")["status"] == "fallback", "and changes nothing"
+    print("OK: a decline falls back to the normal split, paid by the spin's creator.")
+
+    assert spin("sp3") == 200
+    # Ida joins Roskilde owing nothing, so only the undecided spin stands in the way.
+    ida = pid("ida")
+    status, body = m.request("POST", "/api/collections/group_changes/records", {
+        "id": pid("gcsp1"), "group": roskilde, "by": mads, "kind": "add", "member": ida,
+    })
+    assert status == 200, body
+    assert spin("sp3b", participants=[mads, ida]) == 200
+    status, body = m.request("POST", "/api/collections/group_changes/records", {
+        "id": pid("gcsp2"), "group": roskilde, "by": mads, "kind": "remove", "member": ida,
+    })
+    assert status == 400 and "spin" in json.dumps(body), body
+    l = login("ida@example.com")
+    assert answer(l, ida, "anl", "sp3b", False) == 200
+    # Declined: a normal split Ida owes on now, so she still can't go until she pays.
+    status, body = m.request("POST", "/api/collections/group_changes/records", {
+        "id": pid("gcsp3"), "group": roskilde, "by": mads, "kind": "remove", "member": ida,
+    })
+    assert status == 400 and "spin" not in json.dumps(body), body
+    print("OK: nobody on an undecided spin is removed from the group.")
+    status, body = e.request("POST", "/api/splendit/spins/expire")
+    assert status in (401, 403), "only superusers sweep"
+    later = int(time.time() * 1000) + 25 * 60 * 60 * 1000
+    status, body = admin_pb.request("POST", "/api/splendit/spins/expire", query={"now": later})
+    assert status == 200 and body["expired"] == 1, body
+    assert record("spins", "sp3")["reason"] == "timeout"
+    assert record("expenses", "sp3")["payer"] == mads
+    print("OK: a spin nobody fully agreed to within 24 hours falls back to the normal split.")
+
+    assert spin("sp4", participants=[mads, pid("oliver")]) == 400, "only group members"
+    assert spin("sp5", amount_ore=0) == 400
+    assert spin("sp6", winner=sofie) in (400, 403), "the server picks the winner"
+    assert spin("sp7", shares={mads: 1, sofie: 2, emil: 3}) == 400, "shares add up"
+    assert post(login("oliver@example.com"), "spins", {
+        "id": pid("sp8"), "group": roskilde, "creator": pid("oliver"), "title": "x",
+        "amount_ore": 100, "participants": [mads, sofie], "status": "pending",
+    }) in (400, 403), "not someone outside the group"
+    # Mads's share is covered (0), so he can never be drawn.
+    for i in range(8):
+        key = f"spz{i}"
+        assert spin(key, participants=[mads, sofie], shares={mads: 0, sofie: 30000}) == 200
+        assert answer(s, sofie, f"anz{i}", key, True) == 200
+        assert record("spins", key)["winner"] == sofie
+    print("OK: bad spins are refused, and a share of 0 is never drawn.")
+
+
 # A 1x1 PNG, so the server can check the type and make a thumbnail.
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -357,6 +454,7 @@ def main():
             edits_and_reminders(pb)
             expense_changes(pb)
             profile_photos()
+            spins(pb)
         finally:
             stop(server)
 

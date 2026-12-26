@@ -10,13 +10,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,6 +48,7 @@ fun GameOverlay(game: GameUiState, viewModel: GroupViewModel) {
     Column(
         Modifier
             .fillMaxSize()
+            .testTag(WHEEL_OVERLAY)
             .background(
                 Brush.radialGradient(
                     listOf(Sw.colors.accent800, MaterialTheme.colorScheme.background)
@@ -75,7 +73,7 @@ fun GameOverlay(game: GameUiState, viewModel: GroupViewModel) {
                 PayMethod.WHEEL -> SpinWheel(
                     ids = game.participants,
                     labels = game.wheelLabels,
-                    weights = game.participants.map { 1.0 },
+                    weights = game.wheelWeights,
                     rotation = game.rotation,
                     phase = when (game.phase) {
                         GamePhase.READY -> SpinPhase.IDLE
@@ -89,7 +87,7 @@ fun GameOverlay(game: GameUiState, viewModel: GroupViewModel) {
                 PayMethod.EVEN -> Unit
             }
             when (game.phase) {
-                GamePhase.READY -> PlayButton(stringResource(R.string.spin), viewModel::play)
+                GamePhase.READY -> Unit
 
                 GamePhase.BUSY -> Text(
                     stringResource(R.string.round_and_round),
@@ -102,22 +100,10 @@ fun GameOverlay(game: GameUiState, viewModel: GroupViewModel) {
                 GamePhase.DONE -> Unit
             }
         }
-        if (game.phase == GamePhase.DONE) ResultCard(game, viewModel::postExpense)
-    }
-}
-
-@Composable
-private fun PlayButton(text: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(containerColor = Sw.colors.accent400),
-        modifier = Modifier
-            .height(56.dp)
-            .widthIn(min = 210.dp)
-            .shadow(12.dp, CircleShape, ambientColor = Sw.colors.accent400)
-    ) {
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp)
+        if (game.phase == GamePhase.DONE) {
+            // A watched spin is already the group's bill: nothing to post, only to close.
+            ResultCard(game, if (game.replay) viewModel::closeGame else viewModel::postExpense)
+        }
     }
 }
 
@@ -241,18 +227,20 @@ private fun ResultCard(game: GameUiState, onPost: () -> Unit) {
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            stringResource(R.string.nothing_sent_yet),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            color = Sw.colors.accent100,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Sw.colors.accent800)
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        )
+        if (!game.replay) {
+            Text(
+                stringResource(R.string.nothing_sent_yet),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                color = Sw.colors.accent100,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Sw.colors.accent800)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(
                 game.winnerInitials,
@@ -280,6 +268,16 @@ private fun ResultCard(game: GameUiState, onPost: () -> Unit) {
                 }
             }
         }
-        PrimaryButton(stringResource(R.string.post_and_send), onPost, height = 48.dp)
+        PrimaryButton(
+            stringResource(if (game.replay) R.string.done else R.string.post_and_send),
+            onPost,
+            height = 48.dp,
+            modifier = Modifier.testTag(if (game.replay) SPIN_DONE else POST_EXPENSE)
+        )
     }
 }
+
+/** For UI tests. */
+const val SPIN_DONE = "spin_done"
+const val POST_EXPENSE = "post_expense"
+const val WHEEL_OVERLAY = "wheel_overlay"

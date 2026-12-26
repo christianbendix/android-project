@@ -12,11 +12,13 @@ data class Person(
 
 /** How the payer of a bill is chosen. */
 enum class PayMethod(val label: String, val description: String) {
-    WHEEL("Spin the wheel", "The wheel picks one person to pay it all"),
+    WHEEL("Spin the wheel", "If everyone agrees, the wheel picks one person to pay it all"),
     EVEN("Already paid — split it", "Pick who paid; the others send them their share")
 }
 
 enum class SplitMode { EQUAL, PERCENT, AMOUNT }
+
+enum class SpinStatus { PENDING, DRAWN, FALLBACK }
 
 enum class Currency(val code: String) { DKK("DKK"), EUR("EUR") }
 
@@ -63,6 +65,36 @@ sealed interface Message {
     ) : Message
 
     /** A settlement: [from] paid [to] their share of [expenseId]. */
+    /**
+     * FR-07: a request to let the wheel pick who pays. It counts in no balance until it is
+     * decided: then the server's expense (with the same id) does.
+     */
+    data class Spin(
+        override val id: String,
+        val from: String,
+        val title: String,
+        val total: Double,
+        val participants: List<String>,
+        /** Fraction per participant under the chosen split; null for equal. */
+        val shares: Map<String, Double>?,
+        val status: SpinStatus,
+        val winner: String? = null,
+        /** For a fallback: who declined, or null when not everyone agreed within 24 hours. */
+        val decliner: String? = null,
+        /** The answers so far, the creator's included (they agreed by asking). */
+        val answers: Map<String, Boolean> = emptyMap(),
+        /** My answer that the server doesn't have yet: its status and id (for Retry). */
+        val myAnswerSync: SyncStatus? = null,
+        val myAnswerId: String? = null,
+        val timestamp: Long,
+        val date: Long,
+        override val sync: SyncStatus = SyncStatus.SYNCED
+    ) : Message {
+        /** The wheel's segments: each participant's share (FR-07). */
+        val weights: List<Double> get() = participants.map { shares?.get(it) ?: 1.0 }
+        val waitingFor: List<String> get() = participants.filter { it !in answers }
+    }
+
     data class Payment(
         override val id: String,
         val from: String,
@@ -88,7 +120,9 @@ sealed interface Message {
         val timestamp: Long,
         override val sync: SyncStatus = SyncStatus.SYNCED,
         /** The day it happened (FR-03), as [com.example.splendit.domain.ExpenseDate] stores it. */
-        val date: Long = com.example.splendit.domain.ExpenseDate.day(timestamp)
+        val date: Long = com.example.splendit.domain.ExpenseDate.day(timestamp),
+        /** FR-07: the spin this bill came from, decided; for replaying the wheel. */
+        val spin: Spin? = null
     ) : Message {
         /** Nobody has paid a share yet (a share covered by me doesn't count). */
         val unpaid: Boolean

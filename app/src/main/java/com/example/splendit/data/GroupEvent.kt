@@ -48,6 +48,27 @@ sealed interface GroupEvent {
         val amount: String
     ) : GroupEvent
 
+    /** FR-07: someone asks me to let the wheel pick who pays a bill I'm on. */
+    data class SpinRequested(
+        override val groupId: String,
+        override val groupName: String,
+        val by: String,
+        val title: String,
+        val amount: String
+    ) : GroupEvent
+
+    /**
+     * FR-07: a spin I'm on became a normal split: [decliner] said no (null: not everyone agreed
+     * within 24 hours). [payer] is its creator, "You" or a first name.
+     */
+    data class SpinFellBack(
+        override val groupId: String,
+        override val groupName: String,
+        val title: String,
+        val decliner: String?,
+        val payer: String
+    ) : GroupEvent
+
     /** Someone asked me to pay what I owe them. */
     data class Reminder(
         override val groupId: String,

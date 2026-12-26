@@ -7,10 +7,13 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.splendit.data.GroupRepository
+import com.example.splendit.data.InMemorySeenSpins
+import com.example.splendit.data.SeenSpins
 import com.example.splendit.data.model.Currency
 import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
+import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.data.model.SplitMode
 import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.ExpenseDate
@@ -21,13 +24,13 @@ import com.example.splendit.domain.Wheel
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.navigation.Routes
 import com.example.splendit.ui.offlineBanner
+import com.example.splendit.ui.seenSpins
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.random.Random
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +48,11 @@ data class GameState(
     val fractions: Map<String, Double>,
     val phase: GamePhase,
     val rotation: Float = 0f,
-    val winner: String? = null
+    val winner: String? = null,
+    /** The wheel's segments: each participant's share. */
+    val weights: List<Double> = draft.participants.map { 1.0 },
+    /** FR-07: the spin being watched; nothing to post. Null for the confirm-a-split step. */
+    val spinId: String? = null
 ) {
     val participants: List<String> get() = draft.participants
 }
@@ -60,7 +67,7 @@ private data class SheetState(
 class GroupViewModel(
     private val repository: GroupRepository,
     savedStateHandle: SavedStateHandle,
-    private val random: Random = Random.Default,
+    private val seenSpins: SeenSpins = InMemorySeenSpins(),
     private val clock: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
     val groupId: String = checkNotNull(savedStateHandle[Routes.ARG_GROUP_ID])
@@ -93,6 +100,22 @@ class GroupViewModel(
     init {
         repository.markRead(groupId)
         if (savedStateHandle.get<Boolean>(Routes.ARG_OPEN_EXPENSE) == true) openSheet()
+        // FR-07: a spin the server drew plays by itself the first time I see it.
+        viewModelScope.launch {
+            repository.groups.collect { groups ->
+                groups.firstOrNull { it.id == groupId }?.let(::autoPlay)
+            }
+        }
+    }
+
+    private fun autoPlay(g: Group) {
+        if (game.value != null) return
+        val drawn = g.messages.filterIsInstance<Message.Expense>()
+            .filter { it.spin?.status == SpinStatus.DRAWN && !seenSpins.seen(it.id) }
+        val newest = drawn.maxByOrNull { it.timestamp } ?: return
+        // Only the newest plays; any older ones I missed count as seen.
+        seenSpins.markSeen(drawn.map { it.id })
+        watchSpin(newest.id)
     }
 
     private val group: Group? get() = repository.group(groupId)
@@ -237,6 +260,10 @@ class GroupViewModel(
     fun startGame() {
         val d = sheet.value.draft ?: return
         if (!d.isValid) return
+        if (d.method == PayMethod.WHEEL) {
+            requestSpin(d)
+            return
+        }
         val even = d.method == PayMethod.EVEN
         game.value = GameState(
             type = d.method,
@@ -248,29 +275,74 @@ class GroupViewModel(
         sheet.update { it.copy(open = false) }
     }
 
-    fun play() {
-        if (game.value?.type == PayMethod.WHEEL) spin()
+    /**
+     * FR-07: asks everyone on the bill to let the wheel decide. Nothing is drawn on the phone: the
+     * server draws once everyone agrees, and every phone plays that result.
+     */
+    private fun requestSpin(d: ExpenseDraft) {
+        repository.requestSpin(
+            groupId = groupId,
+            title = d.title,
+            total = d.amountValue,
+            participants = d.participants,
+            shares = if (d.split == SplitMode.EQUAL) null else d.fractions(),
+            date = d.date
+        )
+        sheet.value = SheetState()
     }
 
-    private fun spin() {
-        val g = game.value ?: return
-        if (g.phase != GamePhase.READY) return
-        val weights = g.participants.map { 1.0 }
-        val index = Wheel.pickIndex(weights, random.nextDouble())
-        val rotation = Wheel.targetRotation(g.rotation, weights, index, random.nextDouble() - 0.5)
-        game.value =
-            g.copy(phase = GamePhase.BUSY, rotation = rotation, winner = g.participants[index])
+    fun answerSpin(spinId: String, accept: Boolean) = repository.answerSpin(groupId, spinId, accept)
+
+    /**
+     * FR-07: plays the wheel landing on the person the server drew for spin [spinId]. The same
+     * stop on every phone; it can be watched again, never spun again.
+     */
+    fun watchSpin(spinId: String) {
+        val e = group?.messages?.filterIsInstance<Message.Expense>()
+            ?.firstOrNull { it.id == spinId } ?: return
+        val spin = e.spin?.takeIf { it.status == SpinStatus.DRAWN } ?: return
+        val winner = spin.winner ?: return
+        val index = spin.participants.indexOf(winner).takeIf { it >= 0 } ?: return
+        seenSpins.markSeen(listOf(spinId))
+        val weights = spin.weights
+        val draft = ExpenseDraft(
+            me = me,
+            title = spin.title,
+            amount = decimalText(spin.total, 2),
+            participants = spin.participants,
+            method = PayMethod.WHEEL,
+            split = if (spin.shares == null) SplitMode.EQUAL else SplitMode.PERCENT,
+            custom = spin.shares,
+            date = spin.date
+        )
+        gameJob?.cancel()
+        // Starts still, so the wheel visibly turns to the stored result.
+        game.value = GameState(
+            type = PayMethod.WHEEL,
+            draft = draft,
+            fractions = spin.participants.associateWith { id ->
+                spin.shares?.get(id) ?: (1.0 / spin.participants.size)
+            },
+            phase = GamePhase.BUSY,
+            winner = winner,
+            weights = weights,
+            spinId = spinId
+        )
         gameJob = viewModelScope.launch {
+            delay(SPIN_START_MILLIS)
+            val rotation = Wheel.targetRotation(0f, weights, index, Wheel.jitterFor(spinId))
+            game.update { it?.copy(rotation = rotation) }
             delay(SPIN_MILLIS)
             game.update { it?.copy(phase = GamePhase.DONE) }
         }
     }
 
-    /** Back from the game to the expense form, as the prototype does. */
+    /** Back from confirming a split to the expense form, as the prototype does. */
     fun closeGame() {
         gameJob?.cancel()
+        val watching = game.value?.spinId != null
         game.value = null
-        sheet.update { it.copy(open = true) }
+        if (!watching) sheet.update { it.copy(open = true) }
     }
 
     fun postExpense() {
@@ -364,6 +436,7 @@ class GroupViewModel(
                     is Message.Expense -> Triple(m.date, m.timestamp, bill(m, now))
                     is Message.Payment ->
                         Triple(ExpenseDate.day(m.timestamp), m.timestamp, settlement(m, now))
+                    is Message.Spin -> Triple(m.date, m.timestamp, spinRequest(m, now))
                     else -> null
                 }
             }
@@ -386,6 +459,53 @@ class GroupViewModel(
             // My writes always show where they are; others' only arrive once synced.
             sync = m.sync.takeIf { m.from == me }
         )
+    }
+
+    private fun spinRequest(m: Message.Spin, now: Long): TransactionItem.SpinRequest {
+        val fmt = repository::format
+        val mine = m.from == me
+        val waiting = m.waitingFor.filter { it != me }
+        val names = waiting.map { name(it) }
+        val listed = when (names.size) {
+            0 -> ""
+            1 -> names[0]
+            else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
+        }
+        val deadline = m.timestamp + Wheel.CONSENT_MILLIS
+        return TransactionItem.SpinRequest(
+            id = m.id,
+            title = m.title,
+            total = fmt(m.total),
+            dateLabel = ExpenseDate.label(m.date, now),
+            line = if (mine) "You asked to spin for it" else "${name(m.from)} wants to spin for it",
+            waiting = when {
+                m.status != SpinStatus.PENDING -> "Decided · loading the result"
+                me in m.waitingFor ->
+                    "If anyone says no, it's split as usual, paid by " +
+                        "${name(m.from)}. Answer by ${timeLabel(deadline, now)}."
+                waiting.isEmpty() -> "Everyone said yes · waiting for the draw"
+                else ->
+                    "Waiting for $listed · split as usual if not all agree by " +
+                        timeLabel(deadline, now)
+            },
+            segments = m.participants.zip(m.weights).joinToString(" · ") { (id, w) ->
+                "${name(id)} ${(w / m.weights.sum() * 100).roundToInt()}%"
+            },
+            canAnswer = !mine && me in m.waitingFor && m.status == SpinStatus.PENDING,
+            myAnswer = when (m.answers[me]) {
+                null -> null
+                true -> if (mine) null else "You said yes"
+                false -> "You said no"
+            },
+            sync = if (mine) m.sync else m.myAnswerSync,
+            retryId = if (mine) m.id else m.myAnswerId ?: m.id
+        )
+    }
+
+    /** "14:05" today, else "Tue 14:05". */
+    private fun timeLabel(millis: Long, now: Long): String {
+        val pattern = if (ExpenseDate.day(millis) == ExpenseDate.day(now)) "HH:mm" else "EEE HH:mm"
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(millis))
     }
 
     private fun bill(m: Message.Expense, now: Long): TransactionItem.Bill {
@@ -446,7 +566,13 @@ class GroupViewModel(
             doneLabel = doneLabel,
             sync = m.sync.takeIf { m.from == me },
             canEdit = m.editableBy(me),
-            payerPhoto = payer.photoUri
+            payerPhoto = payer.photoUri,
+            canWatch = m.spin?.status == SpinStatus.DRAWN,
+            spinNote = m.spin?.takeIf { it.status == SpinStatus.FALLBACK }?.let { s ->
+                val why = s.decliner?.let { "${name(it)} said no to the spin" }
+                    ?: "Not everyone agreed to the spin in 24 hours"
+                "$why, so it's split as usual"
+            }
         )
     }
 
@@ -520,7 +646,7 @@ class GroupViewModel(
             splitBalanced = abs(sum - 1) < 0.001,
             continueLabel = when {
                 editing -> "Save changes"
-                d.method == PayMethod.WHEEL -> "Go to the wheel"
+                d.method == PayMethod.WHEEL -> "Ask everyone to spin"
                 d.paidBy == me -> "Send requests"
                 else -> "Add the bill"
             },
@@ -564,6 +690,8 @@ class GroupViewModel(
             } else {
                 "${fmt(total)} — the rest send their share"
             },
+            wheelWeights = gm.weights,
+            replay = gm.spinId != null,
             owes = gm.participants.filter { it != gm.winner }.map { id ->
                 OweLine(
                     initials = repository.person(id).initials,
@@ -633,8 +761,11 @@ class GroupViewModel(
     companion object {
         const val SPIN_MILLIS = 4_800L
 
+        /** A beat before the wheel turns, so it is seen to start. */
+        const val SPIN_START_MILLIS = 400L
+
         val Factory = viewModelFactory {
-            initializer { GroupViewModel(groupRepository, createSavedStateHandle()) }
+            initializer { GroupViewModel(groupRepository, createSavedStateHandle(), seenSpins) }
         }
     }
 }

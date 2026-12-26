@@ -54,6 +54,13 @@ onRecordCreateRequest((e) => {
     ).map((r) => ({ expense: r.getString("expense"), from: r.getString("from") }))
     const problem = rules.removeMemberProblem(member, expenses, payments)
     if (problem) throw new BadRequestError(problem)
+    // FR-07: an undecided spin could still make them pay, so it must be decided first.
+    const spins = e.app.findRecordsByFilter(
+      "spins", "group = {:group} && status = 'pending'", "", 0, 0, { group: group.id },
+    )
+    if (spins.some((sp) => sp.getStringSlice("participants").includes(member))) {
+      throw new BadRequestError("They are on a spin that isn't decided yet.")
+    }
   }
 
   e.next()
