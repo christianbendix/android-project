@@ -45,7 +45,12 @@ data class GameState(
     val participants: List<String> get() = draft.participants
 }
 
-private data class SheetState(val open: Boolean = false, val draft: ExpenseDraft? = null)
+private data class SheetState(
+    val open: Boolean = false,
+    val draft: ExpenseDraft? = null,
+    /** The expense being edited; null for a new one. */
+    val editing: String? = null
+)
 
 class GroupViewModel(
     private val repository: GroupRepository,
@@ -123,6 +128,57 @@ class GroupViewModel(
             date = ExpenseDate.today(clock())
         )
         sheet.value = SheetState(open = true, draft = draft)
+    }
+
+    /**
+     * FR-05: opens my split expense in the form to change or delete it, while nobody has paid
+     * a share. A spin's result can't be changed, so its bill has no edit button.
+     */
+    fun openEdit(expenseId: String) {
+        val g = group ?: return
+        val e = g.messages.filterIsInstance<Message.Expense>()
+            .firstOrNull { it.id == expenseId }
+            ?.takeIf { it.editableBy(me) } ?: return
+        val shares = e.shares
+        val draft = ExpenseDraft(
+            me = me,
+            title = e.title,
+            amount = decimalText(e.total, 2),
+            participants = e.participants,
+            method = PayMethod.EVEN,
+            split = if (shares == null) SplitMode.EQUAL else SplitMode.PERCENT,
+            custom = shares,
+            covered = shares.orEmpty()
+                .filter { (id, f) -> id != e.payer && id != me && f < 1e-9 }
+                .keys,
+            paidBy = e.payer,
+            date = e.date
+        )
+        sheet.value = SheetState(open = true, draft = draft, editing = e.id)
+    }
+
+    /** Sends the edit; the bill shows it at once, with its status above the list until sent. */
+    fun saveEdit() {
+        val s = sheet.value
+        val id = s.editing ?: return
+        val d = s.draft?.takeIf { it.isValid } ?: return
+        repository.editExpense(
+            groupId = groupId,
+            expenseId = id,
+            title = d.title,
+            total = d.amountValue,
+            payer = d.paidBy,
+            participants = d.participants,
+            shares = if (d.split == SplitMode.EQUAL) null else d.fractions(),
+            date = d.date
+        )
+        sheet.value = SheetState()
+    }
+
+    fun deleteEditing() {
+        val id = sheet.value.editing ?: return
+        repository.deleteExpense(groupId, id)
+        sheet.value = SheetState()
     }
 
     fun closeSheet() = sheet.update { it.copy(open = false) }
@@ -267,7 +323,11 @@ class GroupViewModel(
             settleLabel = if (owing.isNotEmpty()) "Settle ${fmt(b)}" else null,
             notes = notes(g),
             transactions = transactions(g),
-            sheet = if (sh.open && sh.draft != null) sheetState(g, sh.draft) else null,
+            sheet = if (sh.open && sh.draft != null) {
+                sheetState(g, sh.draft, editing = sh.editing != null)
+            } else {
+                null
+            },
             game = gm?.let(::gameState)
         )
     }
@@ -379,11 +439,12 @@ class GroupViewModel(
             status = status,
             payLabel = payLabel,
             doneLabel = doneLabel,
-            sync = m.sync.takeIf { m.from == me }
+            sync = m.sync.takeIf { m.from == me },
+            canEdit = m.editableBy(me)
         )
     }
 
-    private fun sheetState(g: Group, d: ExpenseDraft): ExpenseSheetUiState {
+    private fun sheetState(g: Group, d: ExpenseDraft, editing: Boolean): ExpenseSheetUiState {
         val fmt = repository::format
         val amount = d.amountValue
         val n = d.participants.size
@@ -451,11 +512,14 @@ class GroupViewModel(
                 "${fmt(sum * amount)} of ${fmt(amount)} assigned"
             },
             splitBalanced = abs(sum - 1) < 0.001,
-            continueLabel = when (d.method) {
-                PayMethod.WHEEL -> "Go to the wheel"
-                PayMethod.EVEN -> if (d.paidBy == me) "Send requests" else "Add the bill"
+            continueLabel = when {
+                editing -> "Save changes"
+                d.method == PayMethod.WHEEL -> "Go to the wheel"
+                d.paidBy == me -> "Send requests"
+                else -> "Add the bill"
             },
-            canContinue = d.isValid
+            canContinue = d.isValid,
+            editing = editing
         )
     }
 

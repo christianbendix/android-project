@@ -86,6 +86,7 @@ fun GroupScreen(
                 onSettle = viewModel::settleAll,
                 onOpenBalances = viewModel::openBalances,
                 onPay = viewModel::pay,
+                onEdit = viewModel::openEdit,
                 onRetry = viewModel::retry,
                 modifier = Modifier.weight(1f)
             )
@@ -310,6 +311,7 @@ private fun Transactions(
     onSettle: () -> Unit,
     onOpenBalances: () -> Unit,
     onPay: (String) -> Unit,
+    onEdit: (String) -> Unit,
     onRetry: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -367,7 +369,7 @@ private fun Transactions(
         items(state.transactions, key = { it.id }) { item ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (item) {
-                    is TransactionItem.Bill -> BillCard(item, onPay)
+                    is TransactionItem.Bill -> BillCard(item, onPay, onEdit)
                     is TransactionItem.Settlement -> SettlementRow(item)
                 }
                 item.sync?.let {
@@ -380,6 +382,7 @@ private fun Transactions(
 
 /** For UI tests. */
 const val TRANSACTIONS = "transactions"
+const val EDIT_EXPENSE = "edit_expense"
 
 @Composable
 private fun SettlementRow(item: TransactionItem.Settlement) {
@@ -402,7 +405,11 @@ private fun SettlementRow(item: TransactionItem.Settlement) {
 }
 
 @Composable
-private fun BillCard(bill: TransactionItem.Bill, onPay: (String) -> Unit) {
+private fun BillCard(
+    bill: TransactionItem.Bill,
+    onPay: (String) -> Unit,
+    onEdit: (String) -> Unit
+) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -469,6 +476,14 @@ private fun BillCard(bill: TransactionItem.Bill, onPay: (String) -> Unit) {
                 modifier = Modifier.weight(1f)
             )
             bill.doneLabel?.let { Tag(it) }
+            if (bill.canEdit) {
+                TextButton(
+                    onClick = { onEdit(bill.id) },
+                    modifier = Modifier.testTag(EDIT_EXPENSE)
+                ) {
+                    Text(stringResource(R.string.edit), color = Sw.colors.accent300)
+                }
+            }
         }
         // Paying is the only thing to do on an unpaid bill, so the button takes the whole width.
         bill.payLabel?.let { PrimaryButton(it, onClick = { onPay(bill.id) }, height = 46.dp) }

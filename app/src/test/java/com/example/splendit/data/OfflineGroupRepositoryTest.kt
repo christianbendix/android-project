@@ -5,6 +5,7 @@ import com.example.splendit.data.local.OutboxStatus
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SyncStatus
+import com.example.splendit.data.remote.ExpenseChangeRecord
 import com.example.splendit.data.remote.ExpenseRecord
 import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
@@ -674,6 +675,210 @@ class OfflineGroupRepositoryTest {
 
         assertEquals("Renamed", repo.g1().name)
         assertEquals(SyncStatus.SYNCED, repo.notes().single().sync)
+    }
+
+    // Editing and deleting an expense (FR-05)
+
+    private fun OfflineGroupRepository.groceries() =
+        g1().messages.filterIsInstance<Message.Expense>().singleOrNull { it.id == "e1" }
+
+    private fun OfflineGroupRepository.editGroceries(total: Double = 600.0) = editExpense(
+        "g1",
+        "e1",
+        "Groceries and wine",
+        total,
+        payer = "u1",
+        participants = listOf("u1", "u2"),
+        shares = null,
+        date = DAY
+    )
+
+    @Test
+    fun myExpenseEdit_showsAtOnceAsPending_survivesBeingOffline_andTheServerAppliesIt() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u1"))
+        val repo = signedIn()
+        assertEquals(300.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
+        remote.offline = true
+
+        repo.editGroceries()
+        runCurrent()
+
+        // Applied here while pending: the bill and my balance change at once.
+        val shown = repo.groceries()!!
+        assertEquals("Groceries and wine" to 600.0, shown.title to shown.total)
+        assertEquals(listOf("u1", "u2"), shown.participants)
+        assertEquals(DAY, shown.date)
+        assertEquals(300.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
+        val note = repo.notes().single()
+        assertEquals("You changed “Groceries and wine” · 600 kr", note.text)
+        assertEquals(SyncStatus.PENDING, note.sync)
+        assertEquals(1, db.outboxEntries().size)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val sent = remote.records.values.filterIsInstance<ExpenseChangeRecord>().single()
+        assertEquals(ExpenseChangeRecord.KIND_EDIT, sent.kind)
+        assertEquals(60_000L, sent.amountOre)
+        assertEquals(SyncStatus.SYNCED, repo.notes().single().sync)
+        assertEquals(60_000L, (remote.records["e1"] as ExpenseRecord).amountOre)
+        assertEquals(600.0, repo.groceries()!!.total, 1e-9)
+        assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    @Test
+    fun deletingMyExpense_takesItOutOfTheListAndTheBalances_andShowsItsStatus() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u1"))
+        val repo = signedIn()
+        remote.offline = true
+
+        repo.deleteExpense("g1", "e1")
+        runCurrent()
+
+        assertNull(repo.groceries())
+        assertEquals(0.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
+        // The bill is gone, so its status shows as a note until the server has it.
+        val note = repo.notes().single()
+        assertEquals("You deleted “Groceries”", note.text)
+        assertEquals(SyncStatus.PENDING, note.sync)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertTrue((remote.records["e1"] as ExpenseRecord).deleted)
+        assertNull(repo.groceries())
+        assertEquals(SyncStatus.SYNCED, repo.notes().single().sync)
+        assertEquals(0.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
+    }
+
+    @Test
+    fun anEditTheServerRefuses_isShownAsFailed_andTheBillKeepsWhatTheServerHas() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u1"))
+        val repo = signedIn()
+        remote.offline = true
+        repo.editGroceries()
+        runCurrent()
+        // Meanwhile Sofie paid her share: the server will refuse the edit.
+        remote.storeQuietly(PaymentRecord("p1", "g1", "e1", "u2", "u1", 15_000, created = 3_000))
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val note = repo.notes().single()
+        assertEquals(SyncStatus.FAILED, note.sync)
+        assertEquals(450.0, repo.groceries()!!.total, 1e-9)
+        assertEquals("Groceries", repo.groceries()!!.title)
+        assertTrue("a refused write is never \"sent after retrying\"", notices.isEmpty())
+
+        // Retrying won't help while the payment stands: it fails again, still visible.
+        repo.retry(note.id)
+        advanceTimeBy(Backoff.MAX_MILLIS)
+        assertEquals(SyncStatus.FAILED, repo.notes().single().sync)
+    }
+
+    @Test
+    fun anExpenseICantChange_isNotQueued() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        remote.storeQuietly(expense("e2", by = "u1"))
+        remote.storeQuietly(PaymentRecord("p1", "g1", "e2", "u2", "u1", 15_000, created = 3_000))
+        remote.storeQuietly(expense("e3", by = "u1").copy(method = "wheel"))
+        val repo = signedIn()
+
+        repo.editGroceries() // Sofie's
+        repo.deleteExpense("g1", "e1") // Sofie's
+        repo.deleteExpense("g1", "e2") // Sofie paid her share
+        repo.deleteExpense("g1", "e3") // a spin
+        repo.editExpense("g1", "e2", "Free", 0.0, "u1", listOf("u1", "u2"), null, DAY)
+        runCurrent()
+
+        assertTrue(db.outboxEntries().isEmpty())
+        assertEquals(3, repo.g1().messages.count { it is Message.Expense })
+    }
+
+    @Test
+    fun anotherMembersEdit_ofAnExpenseImOn_isNotified_andShown() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val repo = signedIn()
+
+        remote.push(
+            ExpenseChangeRecord(
+                "x1",
+                "g1",
+                "e1",
+                "u2",
+                ExpenseChangeRecord.KIND_EDIT,
+                title = "Groceries and wine",
+                amountOre = 60_000,
+                date = DAY,
+                payer = "u2",
+                participants = listOf("u2", "u3"),
+                created = 3_000
+            )
+        )
+        runCurrent()
+
+        // Taken off the expense: I owe nothing now, and I'm told.
+        assertEquals(0.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
+        assertEquals("Groceries and wine", repo.groceries()!!.title)
+        assertEquals(
+            GroupEvent.ExpenseChanged(
+                "g1",
+                "Roskilde 2026",
+                "Sofie",
+                "Groceries and wine",
+                deleted = false
+            ),
+            events.single()
+        )
+        assertEquals("Sofie changed “Groceries and wine” · 600 kr", repo.notes().single().text)
+
+        remote.push(
+            ExpenseChangeRecord(
+                "x2",
+                "g1",
+                "e1",
+                "u2",
+                ExpenseChangeRecord.KIND_DELETE,
+                created = 4_000
+            )
+        )
+        runCurrent()
+
+        assertNull(repo.groceries())
+        // Not on it any more: the delete is no news for me.
+        assertEquals(1, events.size)
+    }
+
+    @Test
+    fun anotherMembersDelete_ofAnExpenseImOn_isNotified() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val repo = signedIn()
+
+        remote.push(
+            ExpenseChangeRecord(
+                "x1",
+                "g1",
+                "e1",
+                "u2",
+                ExpenseChangeRecord.KIND_DELETE,
+                created = 3_000
+            )
+        )
+        runCurrent()
+
+        assertNull(repo.groceries())
+        assertEquals(0.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
+        assertEquals(
+            GroupEvent.ExpenseChanged("g1", "Roskilde 2026", "Sofie", "Groceries", deleted = true),
+            events.single()
+        )
+        assertEquals("Sofie deleted “Groceries”", repo.notes().single().text)
     }
 
     @Test

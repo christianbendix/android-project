@@ -5,7 +5,7 @@ server needs beyond a stock PocketBase lives here, so it can be rebuilt from the
 
 | Path | What it is |
 | --- | --- |
-| `pb_migrations/` | Schema and access rules: `phone` on `users`, plus `groups`, `expenses`, `payments`, `messages`, and the edit records `group_changes`, `reminders`, `profile_changes`. Amounts are whole øre. |
+| `pb_migrations/` | Schema and access rules: `phone` on `users`, plus `groups`, `expenses`, `payments`, `messages`, and the edit records `group_changes`, `reminders`, `profile_changes`, `expense_changes`. Amounts are whole øre. |
 | `pb_hooks/lookup.pb.js` | `GET /api/splendit/lookup?q=` finds one user by exact phone or email, for adding members. |
 | `pb_hooks/changes.pb.js` | Applies the edit records: a group change edits the group, a profile change edits your user. |
 | `pb_hooks/rules.js` | Rules shared by the hooks, free of PocketBase APIs (e.g. group names: required, at most 40 characters). `node backend/scripts/test_rules.mjs` tests them. |
@@ -58,6 +58,10 @@ access rule has passed and the record is saved:
   serves as the group's history. Someone removed can still read the change that removed them.
 - `reminders`: a member asks another member to pay. Only the two of them can read it.
 - `profile_changes`: you change your own name and phone; a phone someone else has is refused.
+- `expense_changes`: the creator edits (`edit`, carrying the whole expense as it should be) or
+  deletes (`delete`) a split expense, only while nobody has paid a share; a spin can't change.
+  A delete sets `expenses.deleted`: the record stays for its history, and it can't be paid.
+  The checks are `expenseChangeProblem` in `rules.js`.
 
 A resend of a saved edit fails on its id before it is applied, so nothing is applied twice.
 

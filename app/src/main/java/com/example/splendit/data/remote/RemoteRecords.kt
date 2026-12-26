@@ -49,9 +49,37 @@ data class ExpenseRecord(
     val participants: List<String>,
     /** Øre per participant; null means an equal split. */
     val shares: Map<String, Long>?,
-    override val created: Long
+    override val created: Long,
+    /** Deleted by its creator: kept for its history, left out of everything else. */
+    val deleted: Boolean = false
 ) : RemoteRecord {
     override val collection get() = EXPENSES
+}
+
+/**
+ * The creator edits or deletes a split expense nobody has paid yet. The server applies it to
+ * the expense (`pb_hooks/changes.pb.js`). An edit carries the whole expense as it should be.
+ */
+data class ExpenseChangeRecord(
+    override val id: String,
+    val group: String,
+    val expense: String,
+    val by: String,
+    val kind: String,
+    val title: String = "",
+    val amountOre: Long = 0,
+    val date: Long = 0,
+    val payer: String = "",
+    val participants: List<String> = emptyList(),
+    val shares: Map<String, Long>? = null,
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = EXPENSE_CHANGES
+
+    companion object {
+        const val KIND_EDIT = "edit"
+        const val KIND_DELETE = "delete"
+    }
 }
 
 data class PaymentRecord(
@@ -131,6 +159,7 @@ const val MESSAGES = "messages"
 const val GROUP_CHANGES = "group_changes"
 const val REMINDERS = "reminders"
 const val PROFILE_CHANGES = "profile_changes"
+const val EXPENSE_CHANGES = "expense_changes"
 
 /** Everything the signed-in user can read, as returned by a full reload. */
 data class Snapshot(
@@ -141,11 +170,12 @@ data class Snapshot(
     val users: List<UserRecord> = emptyList(),
     val groupChanges: List<GroupChangeRecord> = emptyList(),
     val reminders: List<ReminderRecord> = emptyList(),
-    val profileChanges: List<ProfileChangeRecord> = emptyList()
+    val profileChanges: List<ProfileChangeRecord> = emptyList(),
+    val expenseChanges: List<ExpenseChangeRecord> = emptyList()
 ) {
     val records: List<RemoteRecord>
         get() = groups + expenses + payments + messages + groupChanges + reminders +
-            profileChanges
+            profileChanges + expenseChanges
 }
 
 /** Converts between [RemoteRecord]s and PocketBase's JSON. */
@@ -188,9 +218,23 @@ object RecordJson {
             method = json.optString("method"),
             date = time(json.optString("date")),
             participants = json.optJSONArray("participants").strings(),
-            shares = json.optJSONObject("shares")?.let { s ->
-                s.keys().asSequence().associateWith { s.optLong(it) }
-            },
+            shares = shares(json),
+            created = time(json.optString("created")),
+            deleted = json.optBoolean("deleted")
+        )
+
+        EXPENSE_CHANGES -> ExpenseChangeRecord(
+            id = json.getString("id"),
+            group = json.optString("group"),
+            expense = json.optString("expense"),
+            by = json.optString("by"),
+            kind = json.optString("kind"),
+            title = json.optString("title"),
+            amountOre = json.optLong("amount_ore"),
+            date = time(json.optString("date")),
+            payer = json.optString("payer"),
+            participants = json.optJSONArray("participants").strings(),
+            shares = shares(json),
             created = time(json.optString("created"))
         )
 
@@ -262,6 +306,20 @@ object RecordJson {
             .put("date", format(record.date))
             .put("participants", JSONArray(record.participants))
             .put("shares", record.shares?.let { JSONObject(it) } ?: JSONObject.NULL)
+            .put("deleted", record.deleted)
+
+        is ExpenseChangeRecord -> JSONObject()
+            .put("id", record.id)
+            .put("group", record.group)
+            .put("expense", record.expense)
+            .put("by", record.by)
+            .put("kind", record.kind)
+            .put("title", record.title)
+            .put("amount_ore", record.amountOre)
+            .put("date", if (record.date > 0) format(record.date) else "")
+            .put("payer", record.payer)
+            .put("participants", JSONArray(record.participants))
+            .put("shares", record.shares?.let { JSONObject(it) } ?: JSONObject.NULL)
 
         is PaymentRecord -> JSONObject()
             .put("id", record.id)
@@ -298,6 +356,11 @@ object RecordJson {
             .put("name", record.name)
             .put("phone", record.phone)
     }
+
+    /** Øre per participant; null (or `{}`) is an equal split. */
+    private fun shares(json: JSONObject): Map<String, Long>? = json.optJSONObject("shares")
+        ?.takeIf { it.length() > 0 }
+        ?.let { s -> s.keys().asSequence().associateWith { s.optLong(it) } }
 
     private fun JSONArray?.strings(): List<String> =
         if (this == null) emptyList() else (0 until length()).map { getString(it) }

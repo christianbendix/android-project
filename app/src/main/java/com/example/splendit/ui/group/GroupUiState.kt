@@ -32,7 +32,9 @@ sealed interface TransactionItem {
         val payLabel: String?,
         /** Non-null when the bill is done from my point of view. */
         val doneLabel: String?,
-        override val sync: SyncStatus? = null
+        override val sync: SyncStatus? = null,
+        /** FR-05: my split bill nobody has paid yet; it opens in the form to edit or delete. */
+        val canEdit: Boolean = false
     ) : TransactionItem
 
     /** Someone paid their share: "Sofie paid Mads". */
@@ -91,7 +93,9 @@ data class ExpenseSheetUiState(
     val splitSummary: String,
     val splitBalanced: Boolean,
     val continueLabel: String,
-    val canContinue: Boolean
+    val canContinue: Boolean,
+    /** Changing one of my expenses: no game to pick, and it can be deleted. */
+    val editing: Boolean = false
 ) {
     val showSplitRows: Boolean get() = draft.split != SplitMode.EQUAL &&
         draft.participants.isNotEmpty()

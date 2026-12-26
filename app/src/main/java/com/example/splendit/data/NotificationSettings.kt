@@ -24,7 +24,8 @@ data class NotificationSettings(
     val reminders: Boolean = true
 ) {
     fun allows(event: GroupEvent): Boolean = when (event) {
-        is GroupEvent.NewExpense -> expenses
+        is GroupEvent.NewExpense,
+        is GroupEvent.ExpenseChanged -> expenses
         is GroupEvent.PaymentReceived -> payments
         is GroupEvent.AddedToGroup,
         is GroupEvent.GroupChanged,
