@@ -87,13 +87,22 @@ class SyncStatusViewModelTest {
     }
 
     @Test
-    fun myUnsentEditsAndReminders_showTheirStatusAboveTheList_untilTheServerHasThem() = runTest {
-        val notes = groupVm().uiState.value.notes
+    fun myEditsAndReminders_areInTheChat_withTheirStatus() = runTest {
+        val notes = groupVm().uiState.value.transactions
+            .filterIsInstance<TransactionItem.Note>()
+            .filter { it.id in setOf("c-failed", "c-done", "r-pending") }
 
-        assertEquals(listOf("c-failed", "r-pending"), notes.map { it.id })
+        assertEquals(
+            "in the order they were made",
+            listOf("c-failed", "c-done", "r-pending"),
+            notes.map {
+                it.id
+            }
+        )
         assertEquals(SyncStatus.FAILED, notes[0].sync)
-        assertEquals("You reminded Mads to pay 420 kr", notes[1].text)
-        assertEquals(SyncStatus.PENDING, notes[1].sync)
+        assertEquals(SyncStatus.SYNCED, notes[1].sync)
+        assertEquals("You reminded Mads to pay 420 kr", notes[2].text)
+        assertEquals(SyncStatus.PENDING, notes[2].sync)
     }
 
     @Test

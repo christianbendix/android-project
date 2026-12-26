@@ -84,13 +84,18 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   "survives the app being killed". Every write of mine shows its status on
   screen: transactions on their row, spin requests and my answers on the
   spin's card; group edits, expense edits and deletes
-  (the deleted bill is gone) and reminders as notes above the group's list
-  while unsent (`GroupUiState.notes`). A new write type needs
+  (the deleted bill is gone) and reminders as centred notes in the chat;
+  chat messages under their bubble. A new write type needs
   the same, or the status is hidden.
-- **Group screen** (FR-04-B) — my balance on top, then the transactions
-  (expenses and settlements, `TransactionItem`) newest first: by the day it
-  happened (`ExpenseDate`), then by when it was added. There is no chat: the
-  spec dropped it. `MessageRecord` is kept only so old outbox rows still send.
+- **Group screen** — my balance pinned on top, then the group as a chat:
+  oldest at the top, newest at the bottom (a `reverseLayout` list), in the
+  order things were posted. Chat messages (`Message.Text`, sent as
+  `MessageRecord` through the outbox), bills (with their own date,
+  `ExpenseDate`), payments and spin requests are on the right when mine and on
+  the left when not. The group's history (created, edits, reminders) is
+  centred. The message field and **+ Expense** are at the bottom. Chat
+  messages count as unread but are not notifications (FR-05). The user chose
+  this over FR-04-B's newest-first list of transactions.
 - **Room** — the schema is exported to `app/schemas/` and checked in. A schema
   change bumps the `@Database` version and adds a migration with a test; never
   `fallbackToDestructiveMigration`, it would drop unsent writes.

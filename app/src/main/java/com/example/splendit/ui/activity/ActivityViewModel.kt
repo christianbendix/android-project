@@ -119,8 +119,8 @@ class ActivityViewModel(
                     retryId = m.myAnswerId.takeIf { myAnswer != null } ?: m.id
                 )
             }
-            // "Created the group" and the description: not events.
-            is Message.System -> return null
+            // "Created the group", the description and chat: not events.
+            is Message.System, is Message.Text -> return null
         }
         return activityItem(g, m.id, kind, text, time, sync.takeIf { by == me })
     }

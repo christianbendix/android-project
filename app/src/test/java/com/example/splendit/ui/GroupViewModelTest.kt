@@ -9,6 +9,7 @@ import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.data.model.SplitMode
+import com.example.splendit.domain.ChatText
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.Wheel
@@ -82,7 +83,7 @@ class GroupViewModelTest {
     }
 
     @Test
-    fun transactions_areNewestFirst_byTheDayTheyHappened_thenByWhenTheyWereAdded() = runTest {
+    fun theChat_isInTheOrderThingsWerePosted_oldestFirst_withEachBillsOwnDate() = runTest {
         val day = ExpenseDate.DAY_MILLIS
         val today = 1_798_243_200_000L
         var now = today + day / 2
@@ -99,25 +100,38 @@ class GroupViewModelTest {
         }
         post("Yesterday's taxi", today - day)
         post("Today's lunch", today)
-        // Added last, but it happened two days ago: it goes below the others.
+        // Added last, but it happened two days ago: still last, as in a chat, with its date.
         post("Forgotten receipt", today - 2 * day)
         now += 1_000
         val lunch = repo.group("g2")!!.messages.filterIsInstance<Message.Expense>()
             .first { it.title == "Today's lunch" }
         repo.pay("g2", lunch.id, ME)
 
-        val titles = vm.uiState.value.transactions.take(4).map {
+        val titles = vm.uiState.value.transactions.takeLast(4).map {
             when (it) {
                 is TransactionItem.Bill -> it.title
                 is TransactionItem.Settlement -> it.line
                 is TransactionItem.SpinRequest -> it.title
+                is TransactionItem.Text -> it.text
+                is TransactionItem.Note -> it.text
             }
         }
         assertEquals(
-            listOf("You paid Oliver", "Today's lunch", "Yesterday's taxi", "Forgotten receipt"),
+            listOf("Yesterday's taxi", "Today's lunch", "Forgotten receipt", "You paid Oliver"),
             titles
         )
-        val settlement = vm.uiState.value.transactions.first() as TransactionItem.Settlement
+        val receipt = vm.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+            .single { it.title == "Forgotten receipt" }
+        assertTrue(
+            receipt.dateLabel,
+            receipt.dateLabel != "Today" && receipt.dateLabel != "Yesterday"
+        )
+        assertTrue(
+            "history comes first",
+            vm.uiState.value.transactions.first() is TransactionItem.Note
+        )
+        val settlement = vm.uiState.value.transactions.last() as TransactionItem.Settlement
+        assertTrue(settlement.mine)
         assertEquals("50 kr", settlement.amount)
         assertEquals("Today", settlement.dateLabel)
     }
@@ -227,7 +241,8 @@ class GroupViewModelTest {
 
         assertNull("nothing is drawn on the phone", vm.uiState.value.game)
         assertNull(vm.uiState.value.sheet)
-        val request = vm.uiState.value.transactions.first() as TransactionItem.SpinRequest
+        val request = vm.uiState.value.transactions.last() as TransactionItem.SpinRequest
+        assertTrue("mine, on the right", request.mine)
         assertEquals("Dinner", request.title)
         assertEquals("You asked to spin for it", request.line)
         assertTrue(request.waiting, request.waiting.startsWith("Waiting for Oliver, Ida and Lucas"))
@@ -379,6 +394,51 @@ class GroupViewModelTest {
         assertTrue(card().waiting, card().waiting.startsWith("Waiting for Ida"))
         vm.answerSpin("s1", false)
         assertEquals("one answer each", "You said yes", card().myAnswer)
+    }
+
+    // Chat
+
+    @Test
+    fun iWriteToTheGroup_itLandsAtTheBottom_mine_andTheFieldClears() = runTest {
+        val (repo, vm) = setUp("g2")
+        val before = repo.group("g2")!!.messages.size
+        vm.onChatTextChange("   ")
+        vm.sendText()
+        assertEquals("nothing to send", before, repo.group("g2")!!.messages.size)
+
+        vm.onChatTextChange("  Who has the key?  ")
+        vm.sendText()
+
+        val sent = vm.uiState.value.transactions.last() as TransactionItem.Text
+        assertEquals("Who has the key?", sent.text)
+        assertTrue(sent.mine)
+        assertNull("no name on my own", sent.sender)
+        assertEquals("", vm.uiState.value.chatText)
+        assertEquals(before + 1, repo.group("g2")!!.messages.size)
+    }
+
+    @Test
+    fun othersMessages_areOnTheLeft_withTheirName_andNoStatus() = runTest {
+        val (repo, _) = setUp("g2")
+        val text = Message.Text("t1", "oliver", "On my way", timestamp = 1_000)
+        val groups = repo.groups.value.map {
+            if (it.id == "g2") it.copy(messages = it.messages + text) else it
+        }
+        val vm = GroupViewModel(
+            InMemoryGroupRepository(initial = groups),
+            SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2"))
+        )
+        val item = vm.uiState.value.transactions.last() as TransactionItem.Text
+        assertFalse(item.mine)
+        assertEquals("Oliver", item.sender)
+        assertNull(item.sync)
+    }
+
+    @Test
+    fun aMessageIsCappedAtWhatTheServerTakes() = runTest {
+        val (_, vm) = setUp("g2")
+        vm.onChatTextChange("x".repeat(ChatText.MAX_LENGTH + 50))
+        assertEquals(ChatText.MAX_LENGTH, vm.uiState.value.chatText.length)
     }
 
     @Test
