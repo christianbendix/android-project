@@ -15,7 +15,6 @@ import com.example.splendit.ui.authRepository
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.offlineBanner
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +43,6 @@ data class GroupRow(
     val preview: String,
     val whenLabel: String,
     val hasUnread: Boolean,
-    val jackpotTag: String?,
     val balanceLabel: String,
     val balanceKind: BalanceKind,
     /** A group I created that the server hasn't confirmed yet shows Pending or Failed. */
@@ -163,9 +161,6 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
                     preview = preview(g),
                     whenLabel = g.whenLabel,
                     hasUnread = g.unread > 0,
-                    jackpotTag = g.jackpot?.let {
-                        "${(it.pool / it.goal * 100).coerceAtMost(100.0).roundToInt()}%"
-                    },
                     balanceLabel = when {
                         abs(b) < 1 -> "Settled"
                         b > 0 -> "+${fmt(b)}"

@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,7 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -67,13 +65,11 @@ import com.example.splendit.ui.components.SwIcon
 import com.example.splendit.ui.components.SwTextField
 import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.components.Tag
-import com.example.splendit.ui.create.StarBadge
 import com.example.splendit.ui.theme.Sw
 
 @Composable
 fun GroupScreen(
     onBack: () -> Unit,
-    onOpenJackpot: (String) -> Unit,
     onOpenInfo: (String) -> Unit,
     viewModel: GroupViewModel = viewModel(factory = GroupViewModel.Factory)
 ) {
@@ -102,7 +98,6 @@ fun GroupScreen(
                 onSettle = viewModel::settleAll,
                 onOpen = viewModel::openBalances
             )
-            state.jackpot?.let { JackpotBannerCard(it) { onOpenJackpot(viewModel.groupId) } }
             Chat(
                 state.items,
                 onPay = viewModel::pay,
@@ -349,54 +344,6 @@ private fun BoxScope.BalancesSheet(
 
 /** For UI tests. */
 const val BALANCES_SHEET = "balances_sheet"
-
-@Composable
-private fun JackpotBannerCard(banner: JackpotBanner, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
-            .fillMaxWidth()
-            .shadow(if (banner.full) 8.dp else 1.dp, RoundedCornerShape(14.dp))
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                Brush.horizontalGradient(
-                    listOf(Sw.colors.accent800, MaterialTheme.colorScheme.surface)
-                )
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        StarBadge(size = 34)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    stringResource(R.string.jackpot),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    banner.label,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Sw.colors.accent300
-                )
-            }
-            LinearProgressIndicator(
-                progress = { banner.progress },
-                color = Sw.colors.accent400,
-                trackColor = Sw.colors.accent700,
-                strokeCap = StrokeCap.Round,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-                modifier = Modifier.fillMaxWidth().height(5.dp)
-            )
-            Text(banner.subtitle, fontSize = 11.5.sp, color = Sw.colors.neutral500)
-        }
-        SwIcon(R.drawable.ic_chevron_right, size = 14.dp, tint = Sw.colors.neutral500)
-    }
-}
 
 @Composable
 private fun Chat(

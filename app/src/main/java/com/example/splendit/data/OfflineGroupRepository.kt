@@ -455,10 +455,9 @@ class OfflineGroupRepository(
         name: String,
         description: String,
         photoUri: String?,
-        memberIds: List<String>,
-        jackpotGoal: Double?
+        memberIds: List<String>
     ): String {
-        // Photos and the jackpot aren't on the server yet, so they are not shared.
+        // Group photos aren't on the server yet, so they are not shared.
         val me = me
         val record = GroupRecord(
             id = RecordJson.newId(),
@@ -591,11 +590,6 @@ class OfflineGroupRepository(
         )
         write(record, "Payment for ${expense.title} · ${format(amount)}")
     }
-
-    // The jackpot isn't stored on the server yet.
-    override fun topUpJackpot(groupId: String, amount: Double) = Unit
-    override fun fillJackpot(groupId: String) = Unit
-    override fun payOutJackpot(groupId: String, winner: String, prize: Double) = Unit
 
     // Reads
 

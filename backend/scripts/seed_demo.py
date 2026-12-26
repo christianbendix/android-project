@@ -97,7 +97,7 @@ GROUPS = [
              "2026-04-03", ["sofie", "mads", "clara"], None),
             ("payment", "plisbon1", "elisbon1", "clara"),
             ("message", "mlisbon1", "clara", "Booked the flat. The view is unreal."),
-            ("expense", "elisbon2", "mads", "Airport taxi", 360, "mads", "card",
+            ("expense", "elisbon2", "mads", "Airport taxi", 360, "mads", "wheel",
              "2026-05-14", ["sofie", "mads", "clara"], None),
             ("payment", "plisbon2", "elisbon2", "sofie"),
         ],
@@ -109,7 +109,7 @@ GROUPS = [
         "admin": "oliver",
         "members": ["oliver", "mads", "emil"],
         "history": [
-            ("expense", "epadel1", "oliver", "Court booking", 360, "oliver", "card",
+            ("expense", "epadel1", "oliver", "Court booking", 360, "oliver", "wheel",
              "2026-11-13", ["oliver", "mads", "emil"], None),
             ("payment", "ppadel1", "epadel1", "mads"),
             ("payment", "ppadel2", "epadel1", "emil"),

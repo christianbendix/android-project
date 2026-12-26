@@ -306,10 +306,6 @@ private fun GroupRowItem(row: GroupRow, onClick: () -> Unit, onRetry: () -> Unit
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (row.jackpotTag != null) {
-                    Spacer(Modifier.width(6.dp))
-                    Tag("★ ${row.jackpotTag}")
-                }
             }
             Text(
                 row.preview,
@@ -385,7 +381,6 @@ private fun HomePreview() {
                         "Emil: Rigged wheel. Paying later.",
                         "14:02",
                         true,
-                        "96%",
                         "−210 kr",
                         BalanceKind.OWE
                     )

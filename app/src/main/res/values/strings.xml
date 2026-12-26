@@ -25,7 +25,6 @@
     <!-- Profile -->
     <string name="groups">Groups</string>
     <string name="friends">Friends</string>
-    <string name="pay_rating">Pay rating</string>
     <string name="edit_profile">Edit profile</string>
     <string name="profile_name">Name</string>
     <string name="profile_phone">Phone, with country code</string>
@@ -68,17 +67,12 @@
     <string name="lookup_is_you">That\'s you. You\'re in the group already.</string>
     <string name="group_description">Description (optional)</string>
     <string name="no_friends_yet">People you share a group with show up here. Add someone by phone or email.</string>
-    <string name="jackpot_pool">Jackpot pool</string>
-    <string name="jackpot_pool_sub">Cashback from every bill goes into a shared pot</string>
-    <string name="jackpot_explainer">10% of every settled share is held in the pot. When it\'s full and everyone is in the app, a lucky wheel pays the whole pot to one member. Members who pay their share fastest get better odds.</string>
-    <string name="pot_size">Pot size</string>
     <string name="first_expense">First expense</string>
     <string name="first_expense_sub">Add a bill as soon as the group is made</string>
     <string name="create_group">Create group</string>
     <string name="create_and_add_expense">Create &amp; add expense</string>
 
     <!-- Group -->
-    <string name="jackpot">Jackpot</string>
     <string name="photo">Photo</string>
     <string name="send_photo">Send photo</string>
     <string name="message">Message</string>
@@ -97,19 +91,10 @@
 
     <!-- Games -->
     <string name="spin">SPIN</string>
-    <string name="deal_cards">Deal cards</string>
     <string name="round_and_round">Round and round…</string>
-    <string name="drawing">Drawing…</string>
     <string name="post_and_send">Confirm &amp; send requests</string>
     <string name="nothing_sent_yet">Nothing is sent yet. Is this right?</string>
     <string name="go_back_and_change">Go back and change</string>
-
-    <!-- Jackpot -->
-    <string name="fill_pot_demo">Fill pot (demo)</string>
-    <string name="im_ready">I\'m ready</string>
-    <string name="back_to_group">Back to group</string>
-    <string name="odds">Odds</string>
-    <string name="faster_payers">Faster payers rate higher</string>
 
     <!-- Notifications -->
     <string name="channel_groups">Groups</string>

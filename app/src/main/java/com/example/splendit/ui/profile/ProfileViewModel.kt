@@ -19,7 +19,6 @@ import com.example.splendit.domain.Phone
 import com.example.splendit.ui.authRepository
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.notificationSettings
-import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +43,6 @@ data class ProfileUiState(
     val notifications: NotificationSettings,
     val groupCount: Int,
     val friends: List<Person>,
-    val rating: String,
     val settings: List<Pair<String, String>>
 )
 
@@ -133,8 +131,6 @@ class ProfileViewModel(
     ): ProfileUiState {
         val groups = repository.groups.value
         val settings = repository.settings.value
-        // "Pay rating" is the average of my jackpot ratings across groups.
-        val ratings = groups.mapNotNull { it.jackpot?.ratingOf(repository.me) }
         // Before the first load the profile is empty; the session has the name from login.
         val name = profile.name.trim().ifEmpty { session?.displayName.orEmpty() }
         return ProfileUiState(
@@ -151,15 +147,6 @@ class ProfileViewModel(
             notifications = notifications,
             groupCount = groups.size,
             friends = repository.knownPeople(),
-            rating = if (ratings.isEmpty()) {
-                "–"
-            } else {
-                String.format(
-                    Locale.US,
-                    "%.1f",
-                    ratings.average()
-                )
-            },
             settings = listOf(
                 "Payment" to "MobilePay ··19",
                 "Default game" to settings.defaultGame.label,

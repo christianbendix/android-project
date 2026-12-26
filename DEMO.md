@@ -73,8 +73,8 @@ recreated) with all their expenses, payments and messages.
 - Real: accounts, groups, members, expenses, payments and chat messages are stored in
   PocketBase, only members can read them, and changes reach the other phones in realtime.
 - A write that fails because of the network shows at once and is retried in the background
-  until it goes through, without duplicates. It is held in memory only: a write made offline is
-  lost if the app is killed before it is sent (the persistent outbox is issue #10).
-- Not on the server yet: the jackpot (off by default when creating a group), photos in the chat
-  (the photo button is hidden), and the wheel/high-card draw, which runs on the phone that posts
-  the bill and is stored as the result (FR-06-C asks for a draw on the server).
+  until it goes through, without duplicates. It is kept in the outbox on the phone, so it
+  survives the app being killed.
+- Not on the server yet: photos in the chat (the photo button is hidden), and the wheel draw,
+  which runs on the phone that posts the bill and is stored as the result (FR-07 asks for a
+  draw on the server). The wheel is the only game: the jackpot and high card were dropped.

@@ -28,9 +28,4 @@ class WheelTest {
         assertEquals(0f, (225f + rot) % 360f, 1e-3f)
         assertEquals(true, rot >= 360f * 7)
     }
-
-    @Test
-    fun jackpotWeightsSquareRatings() {
-        assertEquals(listOf(25.0, 9.0), Wheel.jackpotWeights(listOf(5.0, 3.0)))
-    }
 }
