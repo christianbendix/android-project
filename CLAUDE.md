@@ -35,7 +35,9 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   outbox table with a client-chosen id; it never sends them itself (see
   **Sync**). The outbox only creates records, so an edit is a record too:
   group edits (`group_changes`), expense edits and deletes (`expense_changes`;
-  a deleted expense stays, marked `deleted`), reminders and profile edits are created like
+  a deleted expense stays, marked `deleted`), reminders, profile edits and
+  profile photos (`profile_photos`: the outbox keeps the photo's copy in app
+  storage, `PhotoStore`, and uploads it as multipart) are created like
   any write and the server hook applies them (`backend/pb_hooks/changes.pb.js`).
   Don't add update or delete requests to the outbox; add an edit record and
   apply it in the hook. A rule the app and the server share (e.g. `GroupName`:

@@ -11,6 +11,7 @@ import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
+import com.example.splendit.data.remote.ProfilePhotoRecord
 import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.UserRecord
 import com.example.splendit.data.sync.Backoff
@@ -1113,6 +1114,73 @@ class OfflineGroupRepositoryTest {
         repo.remind("g1", "u3")
         runCurrent()
         assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    // Profile photo (FR-01-B)
+
+    @Test
+    fun myNewPhoto_showsAtOnceFromThePhone_asPending_andUploadsOnceOnline() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.offline = true
+
+        repo.setProfilePhoto("/data/photos/new.jpg")
+        runCurrent()
+
+        assertEquals("file:///data/photos/new.jpg", repo.profile.value.photoUri)
+        assertEquals("file:///data/photos/new.jpg", repo.person("u1").photoUri)
+        assertEquals(SyncStatus.PENDING, repo.profile.value.photoSync)
+        assertEquals(1, db.outboxEntries().size)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val sent = remote.records.values.filterIsInstance<ProfilePhotoRecord>().single()
+        assertEquals("u1", sent.user)
+        assertEquals(
+            "uploaded from the phone's copy",
+            "/data/photos/new.jpg",
+            remote.uploadedFrom[sent.id]
+        )
+        assertEquals("https://pb.test/${sent.id}/photo_${sent.id}.jpg", repo.profile.value.photoUri)
+        assertEquals(SyncStatus.SYNCED, repo.profile.value.photoSync)
+        assertNull(repo.profile.value.photoChangeId)
+    }
+
+    @Test
+    fun aPhotoTheServerRefuses_isShownAsFailed_notShown_andCanBeRetried() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.rejectWith = 400
+
+        repo.setProfilePhoto("/data/photos/big.jpg")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertEquals(SyncStatus.FAILED, repo.profile.value.photoSync)
+        assertNull("a refused photo isn't shown, as for any edit", repo.profile.value.photoUri)
+        val id = repo.profile.value.photoChangeId!!
+
+        remote.rejectWith = null
+        repo.retry(id)
+        runCurrent()
+
+        assertEquals(SyncStatus.SYNCED, repo.profile.value.photoSync)
+        assertEquals("https://pb.test/$id/photo_$id.jpg", repo.profile.value.photoUri)
+    }
+
+    @Test
+    fun othersPhotos_showInTheGroup_theirLatestOne() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(ProfilePhotoRecord("ph1", "u2", file = "old.jpg", created = 2_000))
+        val repo = signedIn()
+        assertEquals("https://pb.test/ph1/old.jpg", repo.person("u2").photoUri)
+
+        remote.push(ProfilePhotoRecord("ph2", "u2", file = "new.jpg", created = 3_000))
+        runCurrent()
+
+        assertEquals("https://pb.test/ph2/new.jpg", repo.person("u2").photoUri)
+        assertNull("Mads has none", repo.person("u3").photoUri)
+        assertTrue("a photo is no event", events.isEmpty())
     }
 
     @Test

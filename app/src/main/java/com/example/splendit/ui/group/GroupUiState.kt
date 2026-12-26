@@ -34,7 +34,8 @@ sealed interface TransactionItem {
         val doneLabel: String?,
         override val sync: SyncStatus? = null,
         /** FR-05: my split bill nobody has paid yet; it opens in the form to edit or delete. */
-        val canEdit: Boolean = false
+        val canEdit: Boolean = false,
+        val payerPhoto: String? = null
     ) : TransactionItem
 
     /** Someone paid their share: "Sofie paid Mads". */
@@ -133,7 +134,8 @@ data class BalanceRow(
     val name: String,
     /** "is owed 420 kr", "owes 210 kr", "is settled up". */
     val line: String,
-    val tone: BalanceTone
+    val tone: BalanceTone,
+    val photoUri: String? = null
 )
 
 /** "Mads owes you 210 kr". [remindLabel] is set when I can remind them; [canRemind] if not just done. */

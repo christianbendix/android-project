@@ -1,5 +1,6 @@
 package com.example.splendit.data.remote
 
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.take
@@ -13,6 +14,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -83,6 +85,12 @@ class PocketBaseGroupRemoteTest {
         )
         server.enqueue(
             page(
+                """{"collectionName":"profile_photos","id":"ph1","user":"u2","photo":"me_x1.jpg",
+                "created":"2026-12-25 11:00:00.000Z"}"""
+            )
+        )
+        server.enqueue(
+            page(
                 """{"collectionName":"users","id":"u1","name":"Peter","phone":"+4511111111"}""",
                 """{"collectionName":"users","id":"u2","name":"Sofie","phone":"+4520000002"}"""
             )
@@ -98,11 +106,17 @@ class PocketBaseGroupRemoteTest {
         assertEquals(listOf("u1", "u2"), change.participants)
         assertNull("{} is an equal split", change.shares)
         assertEquals(1_798_070_400_000L, change.date)
+        val photo = snapshot.profilePhotos.single()
+        assertEquals("u2" to "me_x1.jpg", photo.user to photo.file)
+        assertEquals(
+            server.url("/api/files/profile_photos/ph1/me_x1.jpg?thumb=200x200").toString(),
+            remote.photoUrl(photo)
+        )
         val first = server.takeRequest()
         assertEquals("/api/collections/groups/records", first.requestUrl!!.encodedPath)
         assertEquals("created", first.requestUrl!!.queryParameter("sort"))
         assertEquals("2", server.takeRequest().requestUrl!!.queryParameter("page"))
-        repeat(7) { server.takeRequest() }
+        repeat(8) { server.takeRequest() }
         val users = server.takeRequest().requestUrl!!.queryParameter("filter")!!
         assertTrue(users, "id='u1'" in users && "id='u2'" in users)
     }
@@ -116,6 +130,34 @@ class PocketBaseGroupRemoteTest {
         val request = server.takeRequest()
         assertEquals("/api/collections/messages/records", request.path)
         assertEquals("m1", JSONObject(request.body.readUtf8()).getString("id"))
+    }
+
+    @Test
+    fun aPhoto_isUploadedAsMultipart_fromThePhonesCopy() = runBlocking {
+        server.enqueue(json(200, "{}"))
+        val file = File.createTempFile("ph1", ".jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+
+        remote.create(ProfilePhotoRecord("ph1", "u1", localPath = file.path, created = 0))
+
+        val request = server.takeRequest()
+        assertEquals("/api/collections/profile_photos/records", request.path)
+        assertTrue(request.getHeader("Content-Type")!!.startsWith("multipart/form-data"))
+        val body = request.body.readUtf8()
+        assertTrue(body, "name=\"id\"" in body && "ph1" in body)
+        assertTrue(body, "name=\"user\"" in body && "u1" in body)
+        assertTrue(body, "name=\"photo\"; filename=\"${file.name}\"" in body)
+        assertTrue(file.delete())
+    }
+
+    @Test
+    fun aPhotoWhoseFileIsGone_isRefusedForGood_withoutAsking() = runBlocking {
+        val gone = ProfilePhotoRecord("ph1", "u1", localPath = "/nowhere/ph1.jpg", created = 0)
+
+        val error = runCatching { remote.create(gone) }.exceptionOrNull() as HttpException
+
+        assertEquals(HttpException.GONE, error.code)
+        assertFalse("never worth retrying", error.isTransient)
+        assertEquals(0, server.requestCount)
     }
 
     @Test
@@ -206,7 +248,8 @@ class PocketBaseGroupRemoteTest {
                 "group_changes",
                 "reminders",
                 "profile_changes",
-                "expense_changes"
+                "expense_changes",
+                "profile_photos"
             ),
             topics
         )

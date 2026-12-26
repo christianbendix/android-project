@@ -25,6 +25,21 @@ sealed interface RemoteRecord {
 
 data class UserRecord(val id: String, val name: String, val phone: String, val email: String = "")
 
+/**
+ * FR-01-B: a profile photo. Create-only like every write: a user's photo is their latest record.
+ * [file] is the server's file name (empty until it has it); [localPath] is the copy in the app's
+ * storage that the outbox uploads, kept so a queued photo survives the app being killed.
+ */
+data class ProfilePhotoRecord(
+    override val id: String,
+    val user: String,
+    val file: String = "",
+    val localPath: String = "",
+    override val created: Long
+) : RemoteRecord {
+    override val collection get() = PROFILE_PHOTOS
+}
+
 data class GroupRecord(
     override val id: String,
     val name: String,
@@ -160,6 +175,7 @@ const val GROUP_CHANGES = "group_changes"
 const val REMINDERS = "reminders"
 const val PROFILE_CHANGES = "profile_changes"
 const val EXPENSE_CHANGES = "expense_changes"
+const val PROFILE_PHOTOS = "profile_photos"
 
 /** Everything the signed-in user can read, as returned by a full reload. */
 data class Snapshot(
@@ -171,11 +187,12 @@ data class Snapshot(
     val groupChanges: List<GroupChangeRecord> = emptyList(),
     val reminders: List<ReminderRecord> = emptyList(),
     val profileChanges: List<ProfileChangeRecord> = emptyList(),
-    val expenseChanges: List<ExpenseChangeRecord> = emptyList()
+    val expenseChanges: List<ExpenseChangeRecord> = emptyList(),
+    val profilePhotos: List<ProfilePhotoRecord> = emptyList()
 ) {
     val records: List<RemoteRecord>
         get() = groups + expenses + payments + messages + groupChanges + reminders +
-            profileChanges + expenseChanges
+            profileChanges + expenseChanges + profilePhotos
 }
 
 /** Converts between [RemoteRecord]s and PocketBase's JSON. */
@@ -283,6 +300,14 @@ object RecordJson {
             created = time(json.optString("created"))
         )
 
+        PROFILE_PHOTOS -> ProfilePhotoRecord(
+            id = json.getString("id"),
+            user = json.optString("user"),
+            file = json.optString("photo"),
+            localPath = json.optString("local_path"),
+            created = time(json.optString("created"))
+        )
+
         else -> null
     }
 
@@ -355,6 +380,13 @@ object RecordJson {
             .put("user", record.user)
             .put("name", record.name)
             .put("phone", record.phone)
+
+        // Sent as multipart with the file (GroupRemote.create); this is the outbox's copy.
+        is ProfilePhotoRecord -> JSONObject()
+            .put("id", record.id)
+            .put("user", record.user)
+            .put("photo", record.file)
+            .put("local_path", record.localPath)
     }
 
     /** Øre per participant; null (or `{}`) is an equal split. */

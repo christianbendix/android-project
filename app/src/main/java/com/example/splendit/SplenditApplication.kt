@@ -10,6 +10,7 @@ import com.example.splendit.auth.PocketBaseApi
 import com.example.splendit.auth.PocketBaseAuthRepository
 import com.example.splendit.auth.TokenCipher
 import com.example.splendit.auth.sessionDataStore
+import com.example.splendit.data.AndroidPhotoStore
 import com.example.splendit.data.DataStoreNotificationSettings
 import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.NotificationSettingsStore
@@ -112,7 +113,8 @@ class AppContainer(private val context: Context, private val scope: CoroutineSco
         cache = database.cache(),
         outbox = database.outbox(),
         scheduler = syncScheduler,
-        connectivity = AndroidConnectivityObserver(context)
+        connectivity = AndroidConnectivityObserver(context),
+        photoStore = AndroidPhotoStore(context)
     ).also { repository ->
         scope.launch {
             repository.events.collect { event ->

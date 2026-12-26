@@ -1,7 +1,11 @@
 package com.example.splendit.ui.profile
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.example.splendit.R
 import com.example.splendit.ui.components.Avatar
 import com.example.splendit.ui.components.FadeDivider
@@ -56,6 +62,9 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = viewModel(factory = ProfileViewModel.Factory)
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        viewModel.onPhotoPicked(it?.toString())
+    }
     ProfileContent(
         state,
         contentPadding,
@@ -63,7 +72,13 @@ fun ProfileScreen(
             onLogout = viewModel::logout,
             onEdit = viewModel::startEdit,
             onRetry = viewModel::retryProfile,
-            onNotification = viewModel::setNotification
+            onNotification = viewModel::setNotification,
+            onPickPhoto = {
+                pickPhoto.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onRetryPhoto = viewModel::retryPhoto
         )
     )
     state.editor?.let {
@@ -82,8 +97,13 @@ data class ProfileActions(
     val onLogout: () -> Unit = {},
     val onEdit: () -> Unit = {},
     val onRetry: () -> Unit = {},
-    val onNotification: (NotificationKind, Boolean) -> Unit = { _, _ -> }
+    val onNotification: (NotificationKind, Boolean) -> Unit = { _, _ -> },
+    val onPickPhoto: () -> Unit = {},
+    val onRetryPhoto: () -> Unit = {}
 )
+
+/** For UI tests: my photo, which opens the picker. */
+const val PROFILE_PHOTO = "profile_photo"
 
 /** For UI tests. */
 const val EDIT_NAME_FIELD = "profile_edit_name"
@@ -111,6 +131,7 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, actions
         }
         item {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                val changePhoto = stringResource(R.string.change_photo)
                 Box(
                     Modifier
                         .size(96.dp)
@@ -118,15 +139,29 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, actions
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(listOf(Sw.colors.accent600, Sw.colors.accent400))
-                        ),
+                        )
+                        .clickable(onClickLabel = changePhoto, onClick = actions.onPickPhoto)
+                        .testTag(PROFILE_PHOTO),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        state.initials,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.surface
-                    )
+                    if (state.photoUri != null) {
+                        AsyncImage(
+                            model = state.photoUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            state.initials,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.surface
+                        )
+                    }
+                }
+                state.photoSync?.let {
+                    SyncChip(it, onRetry = actions.onRetryPhoto, Modifier.padding(top = 8.dp))
                 }
                 Text(
                     state.name,
@@ -190,6 +225,7 @@ fun ProfileContent(state: ProfileUiState, contentPadding: PaddingValues, actions
                         ) {
                             Avatar(
                                 p.initials,
+                                photoUri = p.photoUri,
                                 size = 52.dp,
                                 background = MaterialTheme.colorScheme.surface,
                                 contentColor = Sw.colors.neutral300,

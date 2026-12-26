@@ -72,6 +72,9 @@ interface GroupRepository {
     /** Changes my name and phone (E.164) for everyone. */
     fun updateProfile(name: String, phone: String)
 
+    /** FR-01-B: [source] is the picked image's URI. It is copied, then uploaded in the background. */
+    fun setProfilePhoto(source: String)
+
     fun postExpense(
         groupId: String,
         title: String,
@@ -147,7 +150,12 @@ class InMemoryGroupRepository(
         val seeded = SeedData.people[id] ?: Person(id, id, id, "?", "")
         if (id != me) return seeded
         val p = _profile.value
-        return seeded.copy(fullName = p.name, initials = Ledger.initials(p.name), phone = p.phone)
+        return seeded.copy(
+            fullName = p.name,
+            initials = Ledger.initials(p.name),
+            phone = p.phone,
+            photoUri = p.photoUri
+        )
     }
 
     override fun group(id: String): Group? = _groups.value.firstOrNull { it.id == id }
@@ -239,9 +247,16 @@ class InMemoryGroupRepository(
             .plus(Message.Reminder(nextId(), me, personId, owed, now))
     }
 
+    override fun setProfilePhoto(source: String) {
+        _profile.value = _profile.value.copy(photoUri = source)
+    }
+
     override fun updateProfile(name: String, phone: String) {
         if (name.isBlank()) return
-        _profile.value = Profile(name.trim(), phone.trim().ifEmpty { _profile.value.phone })
+        _profile.value = _profile.value.copy(
+            name = name.trim(),
+            phone = phone.trim().ifEmpty { _profile.value.phone }
+        )
     }
 
     override fun postExpense(

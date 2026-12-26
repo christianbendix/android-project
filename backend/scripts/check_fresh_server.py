@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -233,6 +234,68 @@ def expense_changes(admin_pb):
     print("OK: a paid expense can't change; an unpaid one is deleted and can't be paid.")
 
 
+# A 1x1 PNG, so the server can check the type and make a thumbnail.
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360f8cfc0f01f0005fe02fedccc59e70000000049454e44ae426082"
+)
+
+
+def upload(pb, collection, fields, filename, data, mime):
+    """A multipart create, as the app sends a photo."""
+    boundary = "----splendit-check"
+    parts = []
+    for name, value in fields.items():
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+            .encode()
+        )
+    parts.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{filename}"\r\n'
+        f"Content-Type: {mime}\r\n\r\n".encode() + data + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode())
+    req = urllib.request.Request(
+        f"http://{ADDRESS}/api/collections/{collection}/records",
+        data=b"".join(parts),
+        method="POST",
+    )
+    req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
+    req.add_header("Authorization", pb.token)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as res:
+            return res.status, json.loads(res.read().decode())
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+def profile_photos():
+    """FR-01-B, 1795800000: a photo is a create-only record; people who share a group see it."""
+    oliver, emil = pid("oliver"), pid("emil")
+    o = login("oliver@example.com")
+    status, body = upload(o, "profile_photos", {"id": pid("ph1"), "user": oliver}, "me.png", PNG,
+                          "image/png")
+    assert status == 200, body
+    assert login("emil@example.com").exists("profile_photos", pid("ph1")), "padel: Emil sees it"
+    # Freja shares no group with Oliver (and was removed from Roskilde above).
+    assert not login("freja@example.com").exists("profile_photos", pid("ph1"))
+    file_url = f"http://{ADDRESS}/api/files/profile_photos/{pid('ph1')}/{body['photo']}?thumb=200x200"
+    with urllib.request.urlopen(file_url, timeout=10) as res:
+        assert res.status == 200 and res.read()[:4] == PNG[:4]
+    print("OK: a profile photo is uploaded and seen by the people who share a group.")
+
+    status, _ = upload(o, "profile_photos", {"id": pid("ph2"), "user": emil}, "x.png", PNG,
+                       "image/png")
+    assert status in (400, 403), "not someone else's"
+    status, _ = upload(o, "profile_photos", {"id": pid("ph3"), "user": oliver}, "x.txt",
+                       b"not an image", "text/plain")
+    assert status == 400, "only images"
+    status, _ = upload(o, "profile_photos", {"id": pid("ph1"), "user": oliver}, "me.png", PNG,
+                       "image/png")
+    assert status == 400, "a resend is refused on its id"
+    print("OK: nobody uploads someone else's photo, a non-image is refused, a resend is a no-op.")
+
+
 def group_names(pb):
     status, body = pb.request("GET", "/api/collections/groups/records")
     assert status == 200, body
@@ -293,6 +356,7 @@ def main():
 
             edits_and_reminders(pb)
             expense_changes(pb)
+            profile_photos()
         finally:
             stop(server)
 

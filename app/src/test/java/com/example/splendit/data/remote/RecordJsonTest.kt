@@ -97,6 +97,13 @@ class RecordJsonTest {
                 shares = mapOf("u1" to 18_000L, "u2" to 30_000L),
                 created = 1_795_199_462_500
             ),
+            ProfilePhotoRecord(
+                "ph1",
+                "u1",
+                localPath = "/data/photos/ph1.jpg",
+                created = 1_795_199_462_500
+            ),
+            ProfilePhotoRecord("ph2", "u2", file = "me_abc.jpg", created = 1_795_199_462_500),
             ExpenseChangeRecord(
                 id = "x2",
                 group = "g1",

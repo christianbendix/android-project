@@ -24,6 +24,7 @@ import com.example.splendit.data.remote.GroupRemote
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
+import com.example.splendit.data.remote.ProfilePhotoRecord
 import com.example.splendit.data.remote.RecordJson
 import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.RemoteChange
@@ -85,7 +86,9 @@ class OfflineGroupRepository(
     private val scheduler: SyncScheduler,
     private val connectivity: ConnectivityObserver = FixedConnectivity(),
     private val clock: () -> Long = System::currentTimeMillis,
-    private val retry: RetryPolicy = RetryPolicy()
+    private val retry: RetryPolicy = RetryPolicy(),
+    /** Copies a picked photo into the app's storage; tests use the source path as is. */
+    private val photoStore: PhotoStore = PhotoStore { source, _ -> source }
 ) : GroupRepository {
 
     /** Backoff for reconnecting the realtime stream, doubling up to [maxMillis]. */
@@ -306,6 +309,7 @@ class OfflineGroupRepository(
         is GroupChangeRecord -> setOf(record.by) + record.member.ifEmpty { record.by }
         is ReminderRecord -> setOf(record.from, record.to)
         is ProfileChangeRecord -> emptySet()
+        is ProfilePhotoRecord -> emptySet()
     }
 
     /**
@@ -323,6 +327,7 @@ class OfflineGroupRepository(
             is GroupChangeRecord -> record.by
             is ReminderRecord -> record.from
             is ProfileChangeRecord -> record.user
+            is ProfilePhotoRecord -> record.user
         }
         if (author == me || record is MessageRecord) return
         val groupId = groupOf(record) ?: return
@@ -390,7 +395,7 @@ class OfflineGroupRepository(
                 null
             }
 
-            is ProfileChangeRecord -> null
+            is ProfileChangeRecord, is ProfilePhotoRecord -> null
         }
         event?.let(_events::tryEmit)
     }
@@ -404,7 +409,7 @@ class OfflineGroupRepository(
         is MessageRecord -> record.group
         is GroupChangeRecord -> record.group
         is ReminderRecord -> record.group
-        is ProfileChangeRecord -> null
+        is ProfileChangeRecord, is ProfilePhotoRecord -> null
     }
 
     /** "You renamed the group to “Lisbon”", "Sofie added Mads", … */
@@ -545,6 +550,20 @@ class OfflineGroupRepository(
         write(record, "Reminder to ${person(personId).shortName} · ${format(owed)}")
     }
 
+    override fun setProfilePhoto(source: String) {
+        val scope = sessionScope ?: return
+        val user = me
+        scope.launch {
+            val id = RecordJson.newId()
+            // Copied first, so the upload doesn't depend on the picker's permission lasting.
+            val path = photoStore.save(source, id) ?: return@launch
+            write(
+                ProfilePhotoRecord(id, user, localPath = path, created = clock()),
+                "Profile photo"
+            )
+        }
+    }
+
     override fun updateProfile(name: String, phone: String) {
         val record = ProfileChangeRecord(
             id = RecordJson.newId(),
@@ -664,7 +683,8 @@ class OfflineGroupRepository(
             fullName = name,
             shortName = name.substringBefore(' '),
             initials = Ledger.initials(name),
-            phone = user?.phone.orEmpty()
+            phone = user?.phone.orEmpty(),
+            photoUri = photos[id]
         )
     }
 
@@ -696,6 +716,7 @@ class OfflineGroupRepository(
 
     private fun mutate(transform: (State) -> State) = synchronized(lock) {
         state = transform(state)
+        photos = photoUris(state)
         _groups.value = assemble(state)
         _profile.value = profileOf(state)
         _syncState.value = _syncState.value.copy(lastSyncedAt = state.lastSyncedAt)
@@ -712,6 +733,27 @@ class OfflineGroupRepository(
                 OutboxStatus.FAILED -> SyncStatus.FAILED
             }
         }
+
+    /** Each user's photo, to show: their latest, or my newest one still uploading. */
+    @Volatile
+    private var photos: Map<String, String> = emptyMap()
+
+    private fun photoUris(s: State): Map<String, String> {
+        val confirmed = s.records.values.filterIsInstance<ProfilePhotoRecord>()
+            .groupBy { it.user }
+            .mapValues { (_, list) -> list.maxBy { it.created } }
+            .mapNotNull { (user, photo) -> remote.photoUrl(photo)?.let { user to it } }
+            .toMap()
+        // Mine shows from the phone while pending; a refused one isn't shown, as for any edit.
+        val pending = latestPhoto(s)?.takeIf { it.second == SyncStatus.PENDING }?.first
+        val mine = pending?.localPath?.let { "file://$it" }
+        return if (mine != null) confirmed + (s.userId to mine) else confirmed
+    }
+
+    /** My newest photo not yet on the server, with its status. */
+    private fun latestPhoto(s: State): Pair<ProfilePhotoRecord, SyncStatus>? = queuedRecords(s)
+        .lastOrNull { (r, _) -> r is ProfilePhotoRecord && r.user == s.userId }
+        ?.let { (r, status) -> r as ProfilePhotoRecord to status }
 
     /** My latest profile change, confirmed or queued, with its status. */
     private fun latestProfileChange(s: State): Pair<ProfileChangeRecord, SyncStatus>? {
@@ -737,11 +779,15 @@ class OfflineGroupRepository(
     private fun profileOf(s: State): Profile {
         val user = profiled(s)[s.userId]
         val change = latestProfileChange(s)
+        val photo = latestPhoto(s)
         return Profile(
             name = user?.name.orEmpty(),
             phone = user?.phone.orEmpty(),
             sync = change?.second ?: SyncStatus.SYNCED,
-            changeId = change?.takeIf { it.second != SyncStatus.SYNCED }?.first?.id
+            changeId = change?.takeIf { it.second != SyncStatus.SYNCED }?.first?.id,
+            photoUri = photos[s.userId],
+            photoSync = photo?.second ?: SyncStatus.SYNCED,
+            photoChangeId = photo?.first?.id
         )
     }
 
@@ -837,7 +883,10 @@ class OfflineGroupRepository(
                             )
                         )
 
-                        is MessageRecord, is GroupRecord, is ProfileChangeRecord -> Unit
+                        is MessageRecord,
+                        is GroupRecord,
+                        is ProfileChangeRecord,
+                        is ProfilePhotoRecord -> Unit
                     }
                 }
             }

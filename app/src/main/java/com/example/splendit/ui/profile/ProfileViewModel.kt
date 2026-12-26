@@ -40,6 +40,10 @@ data class ProfileUiState(
     val initials: String,
     /** Where my last profile change has got to; null once the server has it. */
     val profileSync: SyncStatus?,
+    /** FR-01-B: my photo, or null for initials. */
+    val photoUri: String? = null,
+    /** Where my new photo has got to; null once the server has it. */
+    val photoSync: SyncStatus? = null,
     val editor: ProfileEditor?,
     val notifications: NotificationSettings,
     val groupCount: Int,
@@ -105,6 +109,15 @@ class ProfileViewModel(
     }
 
     /** Sends a profile change that failed (e.g. the phone number is taken) again. */
+    /** FR-01-B: [uri] from the photo picker; null if nothing was picked. */
+    fun onPhotoPicked(uri: String?) {
+        uri?.let(repository::setProfilePhoto)
+    }
+
+    fun retryPhoto() {
+        repository.profile.value.photoChangeId?.let(repository::retry)
+    }
+
     fun retryProfile() {
         repository.profile.value.changeId?.let(repository::retry)
     }
@@ -144,6 +157,8 @@ class ProfileViewModel(
                 Ledger.initials(name)
             },
             profileSync = profile.sync.takeIf { it != SyncStatus.SYNCED },
+            photoUri = profile.photoUri,
+            photoSync = profile.photoSync.takeIf { it != SyncStatus.SYNCED },
             editor = editor,
             notifications = notifications,
             groupCount = groups.size,
