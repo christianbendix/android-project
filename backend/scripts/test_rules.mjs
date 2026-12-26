@@ -56,3 +56,32 @@ test("reminders: once per debtor every 24 hours", () => {
   assert.match(rules.reminderProblem(sent, sent + 24 * hour - 1), /24 hours/)
   assert.equal(rules.reminderProblem(sent, sent + 24 * hour), null)
 })
+
+// The same group as LedgerTest.balanceOre_matchesTheServer in the app.
+test("balances in øre, and removing only at exactly 0", () => {
+  const expenses = [
+    // Peter paid 100 kr for three: 33.33 each, rounding left to the balance.
+    { id: "e1", payer: "peter", amountOre: 10000, participants: ["peter", "sofie", "mads"] },
+    // Sofie paid 90 kr: Peter 30, Sofie 60, Mads not on it.
+    {
+      id: "e2", payer: "sofie", amountOre: 9000, participants: ["peter", "sofie"],
+      shares: { peter: 3000, sofie: 6000 },
+    },
+    // Mads paid 50 kr for himself and Emil; Emil has paid.
+    { id: "e3", payer: "mads", amountOre: 5000, participants: ["mads", "emil"], shares: {} },
+  ]
+  const payments = [{ expense: "e3", from: "emil" }]
+
+  assert.equal(rules.balanceOre("peter", expenses, payments), 6667 - 3000)
+  assert.equal(rules.balanceOre("sofie", expenses, payments), 3000 - 3333)
+  assert.equal(rules.balanceOre("mads", expenses, payments), -3333)
+  assert.equal(rules.balanceOre("emil", expenses, payments), 0)
+  assert.equal(rules.removeMemberProblem("emil", expenses, payments), null)
+  assert.match(rules.removeMemberProblem("mads", expenses, payments), /still owe/)
+  assert.match(rules.removeMemberProblem("peter", expenses, payments), /still owed/)
+
+  // Mads pays Peter: he is at 0 and can go.
+  const settled = [...payments, { expense: "e1", from: "mads" }]
+  assert.equal(rules.balanceOre("mads", expenses, settled), 0)
+  assert.equal(rules.removeMemberProblem("mads", expenses, settled), null)
+})

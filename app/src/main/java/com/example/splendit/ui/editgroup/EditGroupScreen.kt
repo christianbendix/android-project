@@ -190,14 +190,26 @@ private fun MemberRow(member: MemberItem, onRemove: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Avatar(member.initials, size = 34.dp, fontSize = 11.sp)
-        Text(member.name, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(member.name, fontSize = 14.sp)
+            // FR-02-C: why the remove button is off.
+            member.blockedReason?.let {
+                Text(
+                    stringResource(R.string.settle_before_removing, it),
+                    fontSize = 12.sp,
+                    color = Sw.colors.neutral500
+                )
+            }
+        }
         member.tag?.let { Tag(it) }
         if (member.removable) {
             CircleIconButton(
                 R.drawable.ic_close,
                 stringResource(R.string.remove_member, member.name),
                 onClick = { onRemove(member.id) },
-                size = 30.dp
+                size = 30.dp,
+                enabled = member.canRemove,
+                modifier = Modifier.testTag(removeTag(member.id))
             )
         }
     }
@@ -254,3 +266,6 @@ private fun Suggestion(person: Person, onAdd: (String) -> Unit) {
 private fun Label(text: String, modifier: Modifier = Modifier) {
     Text(text, fontSize = 12.sp, color = Sw.colors.neutral400, modifier = modifier)
 }
+
+/** For UI tests: a member's remove button. */
+fun removeTag(memberId: String) = "remove_$memberId"

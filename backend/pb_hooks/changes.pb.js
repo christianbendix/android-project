@@ -37,6 +37,24 @@ onRecordCreateRequest((e) => {
   if (kind === "remove" && member === group.getString("admin")) {
     throw new BadRequestError("The admin can't be removed from the group.")
   }
+  if (kind === "remove") {
+    // FR-02-C: only at exactly 0 øre, worked out here from what the server has.
+    const rules = require(`${__hooks}/rules.js`)
+    const expenses = e.app.findRecordsByFilter(
+      "expenses", "group = {:group} && deleted = false", "", 0, 0, { group: group.id },
+    ).map((r) => ({
+      id: r.id,
+      payer: r.getString("payer"),
+      amountOre: r.getInt("amount_ore"),
+      participants: r.getStringSlice("participants"),
+      shares: JSON.parse(r.getString("shares") || "null"),
+    }))
+    const payments = e.app.findRecordsByFilter(
+      "payments", "group = {:group}", "", 0, 0, { group: group.id },
+    ).map((r) => ({ expense: r.getString("expense"), from: r.getString("from") }))
+    const problem = rules.removeMemberProblem(member, expenses, payments)
+    if (problem) throw new BadRequestError(problem)
+  }
 
   e.next()
 

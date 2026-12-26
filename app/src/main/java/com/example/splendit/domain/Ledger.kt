@@ -37,6 +37,15 @@ object Ledger {
             }
         }
 
+    /**
+     * [personId]'s balance in whole øre, the way the server works it out (`balanceOre` in
+     * `backend/pb_hooks/rules.js`). FR-02-C: a member can leave only at exactly 0.
+     */
+    fun balanceOre(group: Group, personId: String): Long =
+        (balance(group, personId) * 100).roundToLong()
+
+    fun canRemove(group: Group, personId: String): Boolean = balanceOre(group, personId) == 0L
+
     /** [from] owes [to] [amount] in a group. */
     data class Debt(val from: String, val to: String, val amount: Double)
 

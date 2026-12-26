@@ -13,6 +13,7 @@ import com.example.splendit.data.UserLookup
 import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Person
 import com.example.splendit.domain.GroupName
+import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.Phone
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.navigation.Routes
@@ -42,7 +43,12 @@ data class MemberItem(
     val name: String,
     /** "Admin", "You", or null. */
     val tag: String?,
-    val removable: Boolean
+    /** The admin may take them out of the group: they are not the admin or me. */
+    val removable: Boolean,
+    /** FR-02-C: only at exactly 0 øre. Otherwise [blockedReason] says why not. */
+    val canRemove: Boolean = removable,
+    /** "Owes 80 kr", "Is owed 210 kr": shown when they can't be removed yet. */
+    val blockedReason: String? = null
 )
 
 data class EditGroupUiState(
@@ -102,7 +108,9 @@ class EditGroupViewModel(
     }
 
     fun remove(personId: String) = edit {
-        if (personId == me) it else it.copy(members = it.members - personId)
+        val g = repository.group(groupId)
+        val settled = g == null || personId !in g.members || Ledger.canRemove(g, personId)
+        if (personId == me || !settled) it else it.copy(members = it.members - personId)
     }
 
     /** Finds a registered user by phone or email and adds them to the draft. */
@@ -156,6 +164,9 @@ class EditGroupViewModel(
         val isAdmin = g.createdBy == me
         val members = d.members.map { id ->
             val p = person(id, d)
+            val removable = isAdmin && id != me && id != g.createdBy
+            // Someone just added in this draft has no balance yet.
+            val ore = if (id in g.members) Ledger.balanceOre(g, id) else 0L
             MemberItem(
                 id = id,
                 initials = p.initials,
@@ -164,7 +175,13 @@ class EditGroupViewModel(
                     g.createdBy -> "Admin"
                     else -> null
                 },
-                removable = isAdmin && id != me && id != g.createdBy
+                removable = removable,
+                canRemove = removable && ore == 0L,
+                blockedReason = when {
+                    !removable || ore == 0L -> null
+                    ore < 0 -> "Owes ${repository.format(-ore / 100.0)}"
+                    else -> "Is owed ${repository.format(ore / 100.0)}"
+                }
             )
         }.sortedWith(compareBy({ it.id != g.createdBy }, { it.id != me }, { it.name }))
         return EditGroupUiState(

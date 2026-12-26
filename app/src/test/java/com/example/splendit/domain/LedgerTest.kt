@@ -6,6 +6,7 @@ import com.example.splendit.data.model.Currency
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +25,60 @@ class LedgerTest {
         shares = shares,
         timestamp = 0
     )
+
+    /** The same group as "balances in øre" in backend/scripts/test_rules.mjs. */
+    @Test
+    fun balanceOre_matchesTheServer_andOnlyZeroCanBeRemoved() {
+        fun e(
+            id: String,
+            payer: String,
+            total: Double,
+            participants: List<String>,
+            shares: Map<String, Double>? = null,
+            paid: Set<String> = emptySet()
+        ) = Message.Expense(
+            id = id,
+            from = payer,
+            title = id,
+            total = total,
+            payer = payer,
+            method = PayMethod.EVEN,
+            participants = participants,
+            shares = shares,
+            paid = paid,
+            timestamp = 0
+        )
+        val group = seed("g1").copy(
+            members = listOf("peter", "sofie", "mads", "emil"),
+            messages = listOf(
+                e("e1", "peter", 100.0, listOf("peter", "sofie", "mads")),
+                e(
+                    "e2",
+                    "sofie",
+                    90.0,
+                    listOf("peter", "sofie"),
+                    mapOf(
+                        "peter" to 1 / 3.0,
+                        "sofie" to 2 / 3.0
+                    )
+                ),
+                e("e3", "mads", 50.0, listOf("mads", "emil"), paid = setOf("emil"))
+            )
+        )
+
+        assertEquals(6667L - 3000, Ledger.balanceOre(group, "peter"))
+        assertEquals(3000L - 3333, Ledger.balanceOre(group, "sofie"))
+        assertEquals(-3333L, Ledger.balanceOre(group, "mads"))
+        assertEquals(0L, Ledger.balanceOre(group, "emil"))
+        assertTrue(Ledger.canRemove(group, "emil"))
+        assertFalse(Ledger.canRemove(group, "mads"))
+        assertFalse(Ledger.canRemove(group, "peter"))
+
+        // Mads pays Peter: he is at 0 and can go.
+        val (settled, _) = Ledger.pay(group, "e1", "mads")!!
+        assertEquals(0L, Ledger.balanceOre(settled, "mads"))
+        assertTrue(Ledger.canRemove(settled, "mads"))
+    }
 
     @Test
     fun equalShareSplitsTotalByParticipants() {

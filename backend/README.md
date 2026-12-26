@@ -55,7 +55,9 @@ repeated id is a no-op. So an edit is a record too, and `changes.pb.js` applies 
 access rule has passed and the record is saved:
 
 - `group_changes`: one admin edit (`name`, `description`, `add` or `remove` a member). It also
-  serves as the group's history. Someone removed can still read the change that removed them.
+  serves as the group's history. Someone removed can still read the change that removed them,
+  and nothing else of the group. A member can be removed only at exactly 0 øre: the hook works
+  their balance out from the group's expenses and payments (`balanceOre` in `rules.js`).
 - `reminders`: a member asks another member to pay. Only the two of them can read it. The same
   member can remind the same debtor in a group once every 24 hours (`reminderProblem`).
 - `profile_changes`: you change your own name and phone; a phone someone else has is refused.

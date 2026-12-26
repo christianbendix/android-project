@@ -1,12 +1,16 @@
 package com.example.splendit
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +21,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.splendit.ui.editgroup.GROUP_NAME_FIELD
+import com.example.splendit.ui.editgroup.removeTag
 import com.example.splendit.ui.group.BALANCES_SHEET
 import com.example.splendit.ui.group.GROUP_INFO
 import com.example.splendit.ui.profile.EDIT_NAME_FIELD
@@ -69,6 +74,22 @@ class GroupEditingTest {
 
         waitFor("Kitchen K5")
         compose.onNodeWithText("Kitchen K5").assertIsDisplayed()
+    }
+
+    @Test
+    fun someoneWhoOwesMoney_cantBeRemoved_andTheRowSaysWhy() {
+        openGroup("Kitchen K4")
+        compose.onNodeWithTag(GROUP_INFO).performClick()
+        waitFor("Edit group")
+
+        // FR-02-C: Ida and Lucas owe me 80 kr each; Oliver has paid his share.
+        val reason = "Owes 80 kr · settle up before removing"
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst()
+            .performScrollToNode(hasTestTag(removeTag("lucas")))
+        compose.onAllNodesWithText(reason).assertCountEquals(2)
+        compose.onNodeWithTag(removeTag("ida")).assertIsNotEnabled()
+        compose.onNodeWithTag(removeTag("lucas")).assertIsNotEnabled()
+        compose.onNodeWithTag(removeTag("oliver")).assertIsEnabled()
     }
 
     @Test
