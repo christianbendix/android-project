@@ -18,6 +18,7 @@ import com.example.splendit.data.sync.FixedConnectivity
 import com.example.splendit.data.sync.OutboxSyncer
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
+import com.example.splendit.domain.ReminderLimit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -928,6 +929,74 @@ class OfflineGroupRepositoryTest {
 
         assertNull(repo.group("g1"))
         assertEquals(GroupEvent.RemovedFromGroup("g1", "Roskilde 2026", "Sofie"), events.single())
+    }
+
+    private val day = ReminderLimit.WINDOW_MILLIS
+
+    @Test
+    fun aReminderStillInTheOutbox_countsTowardsTheDailyLimit_evenAfterARestart() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val run1 = Job()
+        val repo = signedIn(user = sofie, process = CoroutineScope(coroutineContext + run1))
+        remote.offline = true
+
+        repo.remind("g1", "u1")
+        runCurrent()
+        repo.remind("g1", "u1")
+        runCurrent()
+        assertEquals("only one is queued", 1, db.outboxEntries().size)
+
+        // The app is killed and started again, still offline: the queued one still counts.
+        run1.cancel()
+        val again = signedIn(user = sofie)
+        again.remind("g1", "u1")
+        runCurrent()
+        assertEquals(1, db.outboxEntries().size)
+
+        // Another debtor isn't affected.
+        again.remind("g1", "u3")
+        runCurrent()
+        assertEquals(2, db.outboxEntries().size)
+    }
+
+    @Test
+    fun aDayLater_IMayRemindAgain() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val repo = signedIn(user = sofie)
+
+        repo.remind("g1", "u1")
+        runCurrent()
+        advanceTimeBy(day - 1)
+        repo.remind("g1", "u1")
+        runCurrent()
+        assertEquals(1, remote.records.values.count { it is ReminderRecord })
+
+        advanceTimeBy(1)
+        repo.remind("g1", "u1")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+        assertEquals(2, remote.records.values.count { it is ReminderRecord })
+    }
+
+    @Test
+    fun aReminderTheServerRefused_doesNotCount_soICanSendAnother() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val repo = signedIn(user = sofie)
+        remote.rejectWith = 400
+
+        repo.remind("g1", "u1")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+        val refused = repo.reminders().single()
+        assertEquals(SyncStatus.FAILED, refused.sync)
+        assertNull("a refused reminder doesn't hold the button", repo.g1().reminded["u1"])
+
+        remote.rejectWith = null
+        repo.remind("g1", "u1")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+        assertEquals(1, remote.records.values.count { it is ReminderRecord })
+        assertTrue(repo.g1().reminded.containsKey("u1"))
     }
 
     @Test

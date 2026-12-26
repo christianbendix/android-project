@@ -7,6 +7,7 @@ import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.Profile
 import com.example.splendit.domain.Ledger
+import com.example.splendit.domain.ReminderLimit
 import com.example.splendit.domain.formatMoney
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.Flow
@@ -230,6 +231,7 @@ class InMemoryGroupRepository(
             .sumOf { it.amount }
         if (personId == me || owed < 0.005) return@update g
         val now = clock()
+        if (!ReminderLimit.allows(g.reminded[personId], now)) return@update g
         g.copy(reminded = g.reminded + (personId to now))
             .plus(Message.Reminder(nextId(), me, personId, owed, now))
     }

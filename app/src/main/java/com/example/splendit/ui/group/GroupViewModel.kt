@@ -16,10 +16,15 @@ import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.ExpenseDraft
 import com.example.splendit.domain.Ledger
+import com.example.splendit.domain.ReminderLimit
 import com.example.splendit.domain.Wheel
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.navigation.Routes
 import com.example.splendit.ui.offlineBanner
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -591,7 +596,8 @@ class GroupViewModel(
         }.sortedWith(compareBy({ it.id != me }, { it.tone == BalanceTone.SETTLED }))
         val debts = Ledger.debts(g).map { d ->
             val owedToMe = d.to == me && d.from != me
-            val recently = g.reminded[d.from]?.let { clock() - it < REMIND_AGAIN_MILLIS } == true
+            val now = clock()
+            val next = ReminderLimit.nextAllowedAt(g.reminded[d.from], now)
             DebtRow(
                 from = d.from,
                 to = d.to,
@@ -599,13 +605,21 @@ class GroupViewModel(
                     "${if (d.to == me) "you" else name(d.to)} ${fmt(d.amount)}",
                 remindLabel = when {
                     !owedToMe -> null
-                    recently -> "Reminded"
+                    next != null -> nextReminderLabel(next, now)
                     else -> "Remind"
                 },
-                canRemind = owedToMe && !recently
+                canRemind = owedToMe && next == null
             )
         }
         return BalancesUiState(rows, debts)
+    }
+
+    /** FR-05-B: "Remind at 14:05", or "Remind tomorrow 09:30". */
+    private fun nextReminderLabel(at: Long, now: Long): String {
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
+        val zone = TimeZone.getDefault()
+        val sameDay = ExpenseDate.today(at, zone) == ExpenseDate.today(now, zone)
+        return if (sameDay) "Remind at $time" else "Remind tomorrow $time"
     }
 
     private fun decimalText(value: Double, decimals: Int): String {
@@ -616,9 +630,6 @@ class GroupViewModel(
 
     companion object {
         const val SPIN_MILLIS = 4_800L
-
-        /** After a reminder, the Remind button rests this long so nobody is spammed. */
-        const val REMIND_AGAIN_MILLIS = 12 * 60 * 60 * 1_000L
 
         val Factory = viewModelFactory {
             initializer { GroupViewModel(groupRepository, createSavedStateHandle()) }

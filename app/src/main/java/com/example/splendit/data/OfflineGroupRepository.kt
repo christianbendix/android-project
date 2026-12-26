@@ -35,6 +35,7 @@ import com.example.splendit.data.sync.FixedConnectivity
 import com.example.splendit.data.sync.SyncScheduler
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
+import com.example.splendit.domain.ReminderLimit
 import com.example.splendit.domain.formatMoney
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -537,6 +538,8 @@ class OfflineGroupRepository(
         val owed = Ledger.debts(g).filter { it.from == personId && it.to == me }.sumOf { it.amount }
         val amountOre = (owed * 100).roundToLong()
         if (amountOre <= 0) return
+        // FR-05-B: also counts a reminder still waiting in the outbox.
+        if (!ReminderLimit.allows(g.reminded[personId], clock())) return
         val record = ReminderRecord(RecordJson.newId(), groupId, me, personId, amountOre, clock())
         write(record, "Reminder to ${person(personId).shortName} · ${format(owed)}")
     }
@@ -837,8 +840,9 @@ class OfflineGroupRepository(
                     }
                 }
             }
+            // A reminder the server refused doesn't count towards the limit; a pending one does.
             val reminded = timeline.filterIsInstance<ReminderRecord>()
-                .filter { it.from == me }
+                .filter { it.from == me && statusOf(it) != SyncStatus.FAILED }
                 .groupBy { it.to }
                 .mapValues { (_, list) -> list.maxOf { it.created } }
             val updated = maxOf(g.created, timeline.lastOrNull()?.created ?: 0)

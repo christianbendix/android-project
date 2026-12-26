@@ -51,4 +51,23 @@ function expenseChangeProblem({ expense, paidCount, members, change }) {
   return null
 }
 
-module.exports = { GROUP_NAME_MAX, groupNameProblem, expenseChangeProblem }
+/** FR-05-B. Same window as ReminderLimit in the app. */
+const REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Why a reminder can't be sent now, or null. [lastMs] is when the same member last reminded the
+ * same debtor in the same group (epoch millis), or null if never.
+ */
+function reminderProblem(lastMs, nowMs) {
+  if (lastMs === null || lastMs === undefined) return null
+  if (nowMs - lastMs >= REMINDER_WINDOW_MS) return null
+  return "You already reminded them in the last 24 hours."
+}
+
+module.exports = {
+  GROUP_NAME_MAX,
+  groupNameProblem,
+  expenseChangeProblem,
+  REMINDER_WINDOW_MS,
+  reminderProblem,
+}

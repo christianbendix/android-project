@@ -39,7 +39,8 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   any write and the server hook applies them (`backend/pb_hooks/changes.pb.js`).
   Don't add update or delete requests to the outbox; add an edit record and
   apply it in the hook. A rule the app and the server share (e.g. `GroupName`:
-  required, at most 40 characters) lives in `domain/` and in
+  required, at most 40 characters; `ReminderLimit`: one reminder per debtor
+  per group every 24 h, counting my pending ones) lives in `domain/` and in
   `backend/pb_hooks/rules.js`, with a test on each side. Until the server has
   it, `OfflineGroupRepository` applies a pending edit itself (not a failed one). `InMemoryGroupRepository`
   with `SeedData` is only for unit tests, UI tests and previews. `domain/`

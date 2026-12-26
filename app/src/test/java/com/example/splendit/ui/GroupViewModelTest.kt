@@ -13,6 +13,7 @@ import com.example.splendit.ui.group.GamePhase
 import com.example.splendit.ui.group.GroupViewModel
 import com.example.splendit.ui.group.TransactionItem
 import com.example.splendit.ui.navigation.Routes
+import java.util.TimeZone
 import kotlin.random.Random
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -334,26 +335,55 @@ class GroupViewModelTest {
     }
 
     @Test
-    fun remind_isSentOnce_thenRestsUntilLater() = runTest {
-        var now = 1_000_000L
-        val repo = InMemoryGroupRepository(clock = { now })
-        val handle = SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2"))
-        val vm = GroupViewModel(repo, handle, Random(42), clock = { now })
-        vm.openBalances()
+    fun remind_isSentOnce_thenTheButtonSaysWhenTheNextIsAllowed_24HoursLater() = runTest {
+        val zone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            // 26 Dec, 09:30 UTC.
+            var now = 1_798_243_200_000L + (9 * 60 + 30) * 60_000L
+            val repo = InMemoryGroupRepository(clock = { now })
+            val handle = SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2"))
+            val vm = GroupViewModel(repo, handle, Random(42), clock = { now })
+            vm.openBalances()
+            fun ida() = vm.uiState.value.balances!!.debts.single { it.from == "ida" }
+            fun reopen() {
+                vm.closeBalances()
+                vm.openBalances()
+            }
+            fun reminders() = repo.group("g2")!!.messages.filterIsInstance<Message.Reminder>()
 
-        vm.remind("ida")
+            vm.remind("ida")
 
-        fun ida() = vm.uiState.value.balances!!.debts.single { it.from == "ida" }
-        assertEquals("Reminded", ida().remindLabel)
-        assertFalse(ida().canRemind)
-        val reminder = repo.group("g2")!!.messages.filterIsInstance<Message.Reminder>().single()
-        assertEquals("ida", reminder.to)
-        assertEquals(80.0, reminder.amount, 1e-9)
+            assertEquals("Remind tomorrow 09:30", ida().remindLabel)
+            assertFalse(ida().canRemind)
+            val reminder = reminders().single()
+            assertEquals("ida" to 80.0, reminder.to to reminder.amount)
 
-        now += GroupViewModel.REMIND_AGAIN_MILLIS
-        vm.closeBalances()
-        vm.openBalances()
-        assertTrue(ida().canRemind)
+            // 12 hours on (the old limit), 21:30: not yet, and the repository refuses too.
+            now += 12 * 60 * 60_000L
+            reopen()
+            assertEquals("Remind tomorrow 09:30", ida().remindLabel)
+            vm.remind("ida")
+            assertEquals(1, reminders().size)
+
+            // Past midnight, 08:00: allowed later today.
+            now += (10 * 60 + 30) * 60_000L
+            reopen()
+            assertEquals("Remind at 09:30", ida().remindLabel)
+
+            now += 90 * 60_000L - 1
+            reopen()
+            assertFalse(ida().canRemind)
+
+            now += 1
+            reopen()
+            assertTrue(ida().canRemind)
+            assertEquals("Remind", ida().remindLabel)
+            vm.remind("ida")
+            assertEquals(2, reminders().size)
+        } finally {
+            TimeZone.setDefault(zone)
+        }
     }
 
     @Test
