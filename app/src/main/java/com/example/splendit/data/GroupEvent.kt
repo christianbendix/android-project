@@ -41,6 +41,15 @@ sealed interface GroupEvent {
         val by: String
     ) : GroupEvent
 
+    /** An expense I'm on was edited, or deleted ([deleted]) by its creator. */
+    data class ExpenseChanged(
+        override val groupId: String,
+        override val groupName: String,
+        val by: String,
+        val title: String,
+        val deleted: Boolean
+    ) : GroupEvent
+
     /** Someone asked me to pay what I owe them. */
     data class Reminder(
         override val groupId: String,

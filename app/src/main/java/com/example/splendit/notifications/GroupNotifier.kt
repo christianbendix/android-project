@@ -65,6 +65,16 @@ class GroupNotifier(private val context: Context) {
                 "${event.by} added ${event.title}. Your share is ${event.myShare}."
             )
 
+            is GroupEvent.ExpenseChanged -> Triple(
+                Channel.EXPENSES,
+                event.groupName,
+                if (event.deleted) {
+                    "${event.by} deleted ${event.title}"
+                } else {
+                    "${event.by} changed ${event.title}"
+                }
+            )
+
             is GroupEvent.PaymentReceived -> Triple(
                 Channel.PAYMENTS,
                 event.groupName,

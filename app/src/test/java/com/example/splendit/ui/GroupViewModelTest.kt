@@ -119,6 +119,81 @@ class GroupViewModelTest {
         assertEquals("Today", settlement.dateLabel)
     }
 
+    /** Posts a 400 kr split dinner of mine in g2 and returns the bill as the screen shows it. */
+    private fun GroupViewModel.postDinner(): TransactionItem.Bill {
+        fillDraft(PayMethod.EVEN)
+        startGame()
+        postExpense()
+        return uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+            .first { it.title == "Dinner" }
+    }
+
+    @Test
+    fun myUnpaidSplitBill_opensInTheFormFilledIn_andSavingChangesIt() = runTest {
+        val (repo, vm) = setUp("g2")
+        val bill = vm.postDinner()
+        assertTrue(bill.canEdit)
+
+        vm.openEdit(bill.id)
+        val sheet = vm.uiState.value.sheet!!
+        assertTrue(sheet.editing)
+        assertEquals("Save changes", sheet.continueLabel)
+        assertEquals("Dinner" to "400", sheet.draft.title to sheet.draft.amount)
+        assertEquals(listOf(ME, "oliver", "ida", "lucas"), sheet.draft.participants)
+
+        vm.onAmountChange("600")
+        vm.toggleParticipant("lucas")
+        vm.saveEdit()
+
+        assertNull(vm.uiState.value.sheet)
+        val edited = repo.group("g2")!!.messages.filterIsInstance<Message.Expense>()
+            .single { it.id == bill.id }
+        assertEquals(600.0, edited.total, 1e-9)
+        assertEquals(listOf(ME, "oliver", "ida"), edited.participants)
+        assertEquals(PayMethod.EVEN, edited.method)
+    }
+
+    @Test
+    fun deletingMyBill_takesItOffTheList() = runTest {
+        val (repo, vm) = setUp("g2")
+        val before = vm.uiState.value.balanceAmount
+        val bill = vm.postDinner()
+
+        vm.openEdit(bill.id)
+        vm.deleteEditing()
+
+        assertTrue(vm.uiState.value.transactions.none { it.id == bill.id })
+        assertTrue(repo.group("g2")!!.messages.none { it.id == bill.id })
+        assertEquals(before, vm.uiState.value.balanceAmount)
+    }
+
+    @Test
+    fun aBillSomeonePaid_aSpin_orSomeoneElses_cantBeEdited() = runTest {
+        val (repo, vm) = setUp("g2")
+        val bill = vm.postDinner()
+        repo.pay("g2", bill.id, "oliver")
+
+        val bills = vm.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+        assertFalse("Oliver paid his share", bills.first { it.id == bill.id }.canEdit)
+        vm.openEdit(bill.id)
+        assertNull(vm.uiState.value.sheet)
+
+        vm.fillDraft(PayMethod.WHEEL)
+        vm.startGame()
+        vm.play()
+        advanceTimeBy(GroupViewModel.SPIN_MILLIS + 1)
+        vm.postExpense()
+        val spin = vm.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+            .first { it.method == "SPIN" }
+        assertFalse("a spin's result can't be changed", spin.canEdit)
+
+        val theirs = setUp("g1").second.uiState.value.transactions
+            .filterIsInstance<TransactionItem.Bill>()
+            .filter { it.addedBy != null }
+        assertTrue(theirs.isNotEmpty())
+        assertTrue("only its creator edits a bill", theirs.none { it.canEdit })
+    }
+
     @Test
     fun navArgumentOpensTheExpenseSheet() = runTest {
         val (_, vm) = setUp("g2", openExpense = true)

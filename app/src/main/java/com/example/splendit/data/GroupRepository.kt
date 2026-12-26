@@ -83,6 +83,24 @@ interface GroupRepository {
         date: Long
     )
 
+    /**
+     * FR-05: the creator changes a split expense nobody has paid yet. Does nothing otherwise
+     * (see [Message.Expense.editableBy]); the server checks the same.
+     */
+    fun editExpense(
+        groupId: String,
+        expenseId: String,
+        title: String,
+        total: Double,
+        payer: String,
+        participants: List<String>,
+        shares: Map<String, Double>?,
+        date: Long
+    )
+
+    /** FR-05: the creator deletes a split expense nobody has paid yet. */
+    fun deleteExpense(groupId: String, expenseId: String)
+
     /** Marks [personId]'s share of expense [expenseId] as paid. */
     fun pay(groupId: String, expenseId: String, personId: String)
 }
@@ -249,6 +267,42 @@ class InMemoryGroupRepository(
             date = date
         )
         update(groupId) { it.plus(expense) }
+    }
+
+    override fun editExpense(
+        groupId: String,
+        expenseId: String,
+        title: String,
+        total: Double,
+        payer: String,
+        participants: List<String>,
+        shares: Map<String, Double>?,
+        date: Long
+    ) = update(groupId) { g ->
+        g.copy(
+            messages = g.messages.map { m ->
+                if (m !is Message.Expense || m.id != expenseId || !m.editableBy(me)) return@map m
+                m.copy(
+                    title = title.trim(),
+                    total = total,
+                    payer = payer,
+                    participants = participants,
+                    shares = shares,
+                    date = date,
+                    paid = participants
+                        .filter { it != payer && (shares?.get(it) ?: 1.0) < 1e-6 }
+                        .toSet()
+                )
+            }
+        ).touched()
+    }
+
+    override fun deleteExpense(groupId: String, expenseId: String) = update(groupId) { g ->
+        g.copy(
+            messages = g.messages.filterNot {
+                it is Message.Expense && it.id == expenseId && it.editableBy(me)
+            }
+        ).touched()
     }
 
     override fun pay(groupId: String, expenseId: String, personId: String) = update(groupId) { g ->

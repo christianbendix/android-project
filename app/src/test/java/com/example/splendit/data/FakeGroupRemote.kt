@@ -1,5 +1,6 @@
 package com.example.splendit.data
 
+import com.example.splendit.data.remote.ExpenseChangeRecord
 import com.example.splendit.data.remote.ExpenseRecord
 import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
@@ -56,7 +57,8 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             users = users,
             groupChanges = all.filterIsInstance<GroupChangeRecord>(),
             reminders = all.filterIsInstance<ReminderRecord>(),
-            profileChanges = all.filterIsInstance<ProfileChangeRecord>()
+            profileChanges = all.filterIsInstance<ProfileChangeRecord>(),
+            expenseChanges = all.filterIsInstance<ExpenseChangeRecord>()
         )
     }
 
@@ -75,6 +77,12 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
         if (offline) throw IOException("offline")
         val refused = rejectOnly?.contains(record.id) ?: true
         rejectWith?.takeIf { refused }?.let { throw HttpException(it) }
+        // As the hook does: an expense someone paid, or that is gone, can't change.
+        if (record is ExpenseChangeRecord) {
+            val e = records[record.expense] as? ExpenseRecord
+            val paid = records.values.any { it is PaymentRecord && it.expense == record.expense }
+            if (e == null || e.deleted || paid || e.creator != record.by) throw HttpException(400)
+        }
         if (failNextCreates > 0) {
             failNextCreates--
             if (lostResponse) store(record)
@@ -98,6 +106,7 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
         live.trySend(RemoteChange.Upsert(record))
         when (record) {
             is GroupChangeRecord -> apply(record)
+            is ExpenseChangeRecord -> apply(record)
             is ProfileChangeRecord -> users = users.map {
                 if (it.id == record.user) {
                     it.copy(name = record.name, phone = record.phone.ifEmpty { it.phone })
@@ -107,6 +116,24 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             }
             else -> Unit
         }
+    }
+
+    private fun apply(change: ExpenseChangeRecord) {
+        val e = records[change.expense] as? ExpenseRecord ?: return
+        val edited = if (change.kind == ExpenseChangeRecord.KIND_DELETE) {
+            e.copy(deleted = true)
+        } else {
+            e.copy(
+                title = change.title,
+                amountOre = change.amountOre,
+                date = change.date,
+                payer = change.payer,
+                participants = change.participants,
+                shares = change.shares
+            )
+        }
+        records[e.id] = edited
+        live.trySend(RemoteChange.Upsert(edited))
     }
 
     private fun apply(change: GroupChangeRecord) {
