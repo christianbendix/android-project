@@ -120,7 +120,11 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
 
         val recent = groups
             .flatMap { g -> g.messages.filterIsInstance<Message.Expense>().map { g to it } }
-            .sortedByDescending { (_, e) -> e.timestamp }
+            // Newest first (FR-03): by the day it happened, then by when it was added.
+            .sortedWith(
+                compareByDescending<Pair<Group, Message.Expense>> { it.second.date }
+                    .thenByDescending { it.second.timestamp }
+            )
             .take(6)
             .map { (g, e) ->
                 val mine = e.payer == me

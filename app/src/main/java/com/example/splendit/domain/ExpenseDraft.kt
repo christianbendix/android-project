@@ -23,7 +23,9 @@ data class ExpenseDraft(
     /** Participants whose share [me] has taken over. */
     val covered: Set<String> = emptySet(),
     /** Who already paid the bill, for [PayMethod.EVEN]. The games pick the payer instead. */
-    val paidBy: String = me
+    val paidBy: String = me,
+    /** The day it happened, as [ExpenseDate] stores it. Today when the form opens. */
+    val date: Long
 ) {
     val amountValue: Double get() = amount.replace(',', '.').toDoubleOrNull() ?: 0.0
 
@@ -42,6 +44,7 @@ data class ExpenseDraft(
 
     val assigned: Double get() = fractions().let { f -> participants.sumOf { f[it] ?: 0.0 } }
 
+    /** FR-03: the amount must be more than zero. */
     val isValid: Boolean
         get() = amountValue > 0 &&
             participants.size >= 2 &&

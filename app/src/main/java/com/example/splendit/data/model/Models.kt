@@ -61,8 +61,11 @@ sealed interface Message {
         /** Fraction of [total] per participant. Null means an equal split. */
         val shares: Map<String, Double>? = null,
         val paid: Set<String> = emptySet(),
+        /** When it was created, in epoch millis. */
         val timestamp: Long,
-        override val sync: SyncStatus = SyncStatus.SYNCED
+        override val sync: SyncStatus = SyncStatus.SYNCED,
+        /** The day it happened (FR-03), as [com.example.splendit.domain.ExpenseDate] stores it. */
+        val date: Long = com.example.splendit.domain.ExpenseDate.day(timestamp)
     ) : Message
 }
 

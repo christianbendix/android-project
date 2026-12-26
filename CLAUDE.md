@@ -96,7 +96,10 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   keeps its scroll position. After a tap that changes screen, `waitUntil` the
   next screen's content before using it. On CI (API 34) the first tap after
   the activity starts was once lost; where the tap itself isn't under test,
-  use `performSemanticsAction(SemanticsActions.OnClick)`. Check locally with `adb shell wm size 480x800` and
+  use `performSemanticsAction(SemanticsActions.OnClick)`. Find buttons by test
+  tag when their label is short: the seeded people's initials (OK = Oliver
+  Krogh) also match `onNodeWithText("OK")`, and a tap on the avatar behind a
+  dialog fails with "Failed to inject touch input". Check locally with `adb shell wm size 480x800` and
   `adb shell wm density 240` (`reset` both afterwards).
 - **Backend** — `backend/`: PocketBase migrations (schema and access rules),
   the `lookup` and `changes` hooks, `rules.js` (shared by the hooks; test with

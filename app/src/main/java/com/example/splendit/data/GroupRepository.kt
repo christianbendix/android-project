@@ -83,7 +83,9 @@ interface GroupRepository {
         payer: String,
         method: PayMethod,
         participants: List<String>,
-        shares: Map<String, Double>?
+        shares: Map<String, Double>?,
+        /** The day it happened, as [com.example.splendit.domain.ExpenseDate] stores it. */
+        date: Long
     )
 
     /** Marks [personId]'s share of expense [expenseId] as paid. */
@@ -239,7 +241,8 @@ class InMemoryGroupRepository(
         payer: String,
         method: PayMethod,
         participants: List<String>,
-        shares: Map<String, Double>?
+        shares: Map<String, Double>?,
+        date: Long
     ) {
         // People whose share is zero (covered by someone else) have nothing to pay.
         val alreadySettled = participants
@@ -255,7 +258,8 @@ class InMemoryGroupRepository(
             participants = participants,
             shares = shares,
             paid = alreadySettled,
-            timestamp = clock()
+            timestamp = clock(),
+            date = date
         )
         update(groupId) { it.plus(expense) }
     }

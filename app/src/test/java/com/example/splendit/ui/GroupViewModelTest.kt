@@ -6,6 +6,7 @@ import com.example.splendit.data.SeedData.ME
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SplitMode
+import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
 import com.example.splendit.ui.group.ChatItem
 import com.example.splendit.ui.group.GamePhase
@@ -239,5 +240,35 @@ class GroupViewModelTest {
         vm.closeBalances()
         vm.openBalances()
         assertTrue(ida().canRemind)
+    }
+
+    @Test
+    fun theExpenseDate_startsAsToday_canBeAnEarlierDay_butNotALaterOne() = runTest {
+        val zone = java.util.TimeZone.getDefault()
+        val now = 1_798_243_200_000L + 12 * 60 * 60 * 1_000L
+        val today = ExpenseDate.today(now, zone)
+        val repo = InMemoryGroupRepository(clock = { now })
+        val vm = GroupViewModel(
+            repo,
+            SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2")),
+            Random(42),
+            clock = { now }
+        )
+        vm.fillDraft(PayMethod.EVEN)
+        assertEquals(today, vm.uiState.value.sheet!!.draft.date)
+        assertEquals("Today", vm.uiState.value.sheet!!.dateLabel)
+
+        vm.onDateChange(today + ExpenseDate.DAY_MILLIS)
+        assertEquals("a later day is ignored", today, vm.uiState.value.sheet!!.draft.date)
+
+        val threeDaysAgo = today - 3 * ExpenseDate.DAY_MILLIS
+        vm.onDateChange(threeDaysAgo)
+        assertEquals(threeDaysAgo, vm.uiState.value.sheet!!.draft.date)
+        vm.startGame()
+        vm.postExpense()
+
+        val bill = repo.group("g2")!!.messages.last() as Message.Expense
+        assertEquals("the day is kept apart from the created time", threeDaysAgo, bill.date)
+        assertEquals(now, bill.timestamp)
     }
 }

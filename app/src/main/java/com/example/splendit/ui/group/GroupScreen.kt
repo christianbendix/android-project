@@ -472,8 +472,9 @@ private fun BillCard(bill: ChatItem.Bill, onPay: (String) -> Unit) {
                 bill.method,
                 style = MaterialTheme.typography.labelSmall,
                 color = Sw.colors.accent300,
-                modifier = Modifier.padding(start = 6.dp)
+                modifier = Modifier.padding(start = 6.dp).weight(1f)
             )
+            Text(bill.dateLabel, fontSize = 11.5.sp, color = Sw.colors.neutral500)
         }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
