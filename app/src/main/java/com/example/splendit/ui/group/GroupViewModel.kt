@@ -56,7 +56,6 @@ class GroupViewModel(
     val groupId: String = checkNotNull(savedStateHandle[Routes.ARG_GROUP_ID])
     private val me: String get() = repository.me
 
-    private val chatText = MutableStateFlow("")
     private val sheet = MutableStateFlow(SheetState())
     private val game = MutableStateFlow<GameState?>(null)
     private val balancesOpen = MutableStateFlow(false)
@@ -64,17 +63,17 @@ class GroupViewModel(
 
     val uiState: StateFlow<GroupUiState> =
         combine(
-            combine(repository.groups, balancesOpen) { groups, open -> groups to open },
-            chatText,
+            repository.groups,
+            balancesOpen,
             sheet,
             game,
             repository.syncState
-        ) { (groups, open), text, sh, gm, sync ->
+        ) { groups, open, sh, gm, sync ->
             val g = groups.firstOrNull { it.id == groupId }
             if (g == null) {
                 GroupUiState()
             } else {
-                buildState(g, text, sh, gm).copy(
+                buildState(g, sh, gm).copy(
                     offlineBanner = offlineBanner(sync),
                     balances = if (open) balancesState(g) else null
                 )
@@ -88,20 +87,7 @@ class GroupViewModel(
 
     private val group: Group? get() = repository.group(groupId)
 
-    // Chat
-
-    fun onChatTextChange(value: String) {
-        chatText.value = value
-    }
-
-    fun sendText() {
-        val text = chatText.value.trim()
-        if (text.isEmpty()) return
-        repository.sendText(groupId, text)
-        chatText.value = ""
-    }
-
-    fun sendImage(uri: String) = repository.sendImage(groupId, uri)
+    // Transactions
 
     /** Sends a write that failed (refused, or 24 hours without success) again. */
     fun retry(itemId: String) = repository.retry(itemId)
@@ -248,7 +234,7 @@ class GroupViewModel(
 
     private fun name(id: String) = if (id == me) "You" else repository.person(id).shortName
 
-    private fun buildState(g: Group, text: String, sh: SheetState, gm: GameState?): GroupUiState {
+    private fun buildState(g: Group, sh: SheetState, gm: GameState?): GroupUiState {
         val fmt = repository::format
         val b = Ledger.balance(g, me)
         val owing = Ledger.unpaidByMe(g, me)
@@ -262,8 +248,12 @@ class GroupViewModel(
             initials = g.initials,
             photoUri = g.photoUri,
             memberNames = g.members.joinToString(", ") { name(it) },
-            canSendPhotos = repository.supportsPhotos,
             memberStack = g.members.filter { it != me }.take(3).map(repository::person),
+            balanceAmount = when {
+                b <= -1 -> "−${fmt(b)}"
+                b >= 1 -> "+${fmt(b)}"
+                else -> fmt(0.0)
+            },
             balanceText = when {
                 b <= -1 -> "You owe $oweTo ${fmt(b)}"
                 b >= 1 -> "You're owed ${fmt(b)} in this group"
@@ -275,98 +265,122 @@ class GroupViewModel(
                 else -> BalanceTone.SETTLED
             },
             settleLabel = if (owing.isNotEmpty()) "Settle ${fmt(b)}" else null,
-            items = chatItems(g),
-            chatText = text,
+            notes = notes(g),
+            transactions = transactions(g),
             sheet = if (sh.open && sh.draft != null) sheetState(g, sh.draft) else null,
             game = gm?.let(::gameState)
         )
     }
 
-    private fun chatItems(g: Group): List<ChatItem> {
-        val fmt = repository::format
-        var previous: String? = null
-        return g.messages.map { m ->
-            val from = when (m) {
-                is Message.System -> null
-                is Message.Text -> m.from
-                is Message.Image -> m.from
-                is Message.Expense -> m.from
-            }
-            val mine = from == me
-            val sender = if (from != null && !mine && previous != from) name(from) else null
-            previous = from
-            // My writes always show where they are; others' only arrive once synced.
-            val sync = if (mine) m.sync else null
-            when (m) {
-                // A system line is mine only while it is my payment on its way.
-                is Message.System ->
-                    ChatItem.System(m.id, m.text, m.sync.takeIf { it != SyncStatus.SYNCED })
+    /** My edits and reminders that haven't reached the server, with their status. */
+    private fun notes(g: Group): List<PendingNote> = g.messages.mapNotNull { m ->
+        if (m.sync == SyncStatus.SYNCED) return@mapNotNull null
+        when (m) {
+            is Message.Change -> PendingNote(m.id, m.text, m.sync)
+            is Message.Reminder -> PendingNote(
+                m.id,
+                "You reminded ${repository.person(m.to).shortName} to pay " +
+                    repository.format(m.amount),
+                m.sync
+            )
+            else -> null
+        }
+    }
 
-                is Message.Text -> ChatItem.Bubble(m.id, mine, sender, m.text, sync)
-                is Message.Image -> ChatItem.Photo(m.id, mine, sender, m.uri, sync)
-                is Message.Expense -> {
-                    val share = Ledger.share(m, me)
-                    val others = m.participants.filter { it != m.payer }
-                    val paidCount = others.count { it in m.paid }
-                    val payer = repository.person(m.payer)
-                    var payLabel: String? = null
-                    var doneLabel: String? = null
-                    val status = when {
-                        m.payer == me -> {
-                            if (paidCount == others.size) {
-                                doneLabel = "Settled"
-                                "Everyone has paid you"
-                            } else {
-                                val outstanding = others.filter {
-                                    it !in m.paid
-                                }.sumOf { Ledger.share(m, it) }
-                                val owed = fmt(outstanding)
-                                // Not "on its way": testers took that for the sync status.
-                                "$paidCount of ${others.size} paid · $owed owed to you"
-                            }
-                        }
-
-                        me !in m.participants -> "You are not on this bill"
-
-                        me in m.paid -> {
-                            doneLabel = "Paid"
-                            "You paid ${payer.shortName} ${fmt(share)}"
-                        }
-
-                        else -> {
-                            payLabel = "Pay ${fmt(share)}"
-                            "You have not paid ${payer.shortName} yet"
-                        }
-                    }
-                    ChatItem.Bill(
-                        id = m.id,
-                        mine = mine,
-                        sender = sender,
-                        method = m.method.label.uppercase(),
-                        title = m.title,
-                        total = fmt(m.total),
-                        dateLabel = ExpenseDate.label(m.date, clock()),
-                        payerInitials = payer.initials,
-                        payerLine = if (m.payer ==
-                            me
-                        ) {
-                            "You pay the bill"
-                        } else {
-                            "${payer.shortName} pays the bill"
-                        },
-                        shareLine = if (m.shares != null) {
-                            "${m.participants.size} people · custom split · yours ${fmt(share)}"
-                        } else {
-                            "${m.participants.size} people · ${fmt(share)} each"
-                        },
-                        status = status,
-                        payLabel = payLabel,
-                        doneLabel = doneLabel,
-                        sync = sync
-                    )
+    /**
+     * FR-04-B: expenses and settlements, newest first: by the day they happened, then by when
+     * they were added. A settlement happened on the day it was made.
+     */
+    private fun transactions(g: Group): List<TransactionItem> {
+        val now = clock()
+        return g.messages
+            .mapNotNull { m ->
+                when (m) {
+                    is Message.Expense -> Triple(m.date, m.timestamp, bill(m, now))
+                    is Message.Payment ->
+                        Triple(ExpenseDate.day(m.timestamp), m.timestamp, settlement(m, now))
+                    else -> null
                 }
             }
+            .sortedWith(
+                compareByDescending<Triple<Long, Long, TransactionItem>> { it.first }
+                    .thenByDescending { it.second }
+            )
+            .map { it.third }
+    }
+
+    private fun settlement(m: Message.Payment, now: Long): TransactionItem.Settlement {
+        val from = repository.person(m.from)
+        val to = if (m.to == me) "you" else repository.person(m.to).shortName
+        return TransactionItem.Settlement(
+            id = m.id,
+            fromInitials = from.initials,
+            line = "${name(m.from)} paid $to",
+            amount = repository.format(m.amount),
+            dateLabel = ExpenseDate.label(ExpenseDate.day(m.timestamp), now),
+            // My writes always show where they are; others' only arrive once synced.
+            sync = m.sync.takeIf { m.from == me }
+        )
+    }
+
+    private fun bill(m: Message.Expense, now: Long): TransactionItem.Bill {
+        val fmt = repository::format
+        val share = Ledger.share(m, me)
+        val others = m.participants.filter { it != m.payer }
+        val paidCount = others.count { it in m.paid }
+        val payer = repository.person(m.payer)
+        var payLabel: String? = null
+        var doneLabel: String? = null
+        val status = when {
+            m.payer == me -> {
+                if (paidCount == others.size) {
+                    doneLabel = "Settled"
+                    "Everyone has paid you"
+                } else {
+                    val outstanding = others.filter { it !in m.paid }
+                        .sumOf { Ledger.share(m, it) }
+                    // Not "on its way": testers took that for the sync status.
+                    "$paidCount of ${others.size} paid · ${fmt(outstanding)} owed to you"
+                }
+            }
+
+            me !in m.participants -> "You are not on this bill"
+
+            me in m.paid -> {
+                doneLabel = "Paid"
+                "You paid ${payer.shortName} ${fmt(share)}"
+            }
+
+            else -> {
+                payLabel = "Pay ${fmt(share)}"
+                "You have not paid ${payer.shortName} yet"
+            }
         }
+        return TransactionItem.Bill(
+            id = m.id,
+            addedBy = if (m.from == me) null else "Added by ${repository.person(m.from).shortName}",
+            method = if (m.method == PayMethod.WHEEL) "SPIN" else "SPLIT",
+            title = m.title,
+            total = fmt(m.total),
+            dateLabel = ExpenseDate.label(m.date, now),
+            payerInitials = payer.initials,
+            payerLine = if (m.payer ==
+                me
+            ) {
+                "You pay the bill"
+            } else {
+                "${payer.shortName} pays the bill"
+            },
+            shareLine = if (m.shares != null) {
+                "${m.participants.size} people · custom split · yours ${fmt(share)}"
+            } else {
+                "${m.participants.size} people · ${fmt(share)} each"
+            },
+            status = status,
+            payLabel = payLabel,
+            doneLabel = doneLabel,
+            sync = m.sync.takeIf { m.from == me }
+        )
     }
 
     private fun sheetState(g: Group, d: ExpenseDraft): ExpenseSheetUiState {

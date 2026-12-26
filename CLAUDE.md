@@ -58,7 +58,14 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   `AndroidSyncNotifier` tells the user when a write that had failed gets
   through. `SyncStatus` (Pending / Synced / Failed) is on `Message` and `Group`;
   only show Pending once the outbox row is committed, so Pending always means
-  "survives the app being killed".
+  "survives the app being killed". Every write of mine shows its status on
+  screen: transactions on their row, group edits and reminders as notes above
+  the group's list while unsent (`GroupUiState.notes`). A new write type needs
+  the same, or the status is hidden.
+- **Group screen** (FR-04-B) — my balance on top, then the transactions
+  (expenses and settlements, `TransactionItem`) newest first: by the day it
+  happened (`ExpenseDate`), then by when it was added. There is no chat: the
+  spec dropped it. `MessageRecord` is kept only so old outbox rows still send.
 - **Room** — the schema is exported to `app/schemas/` and checked in. A schema
   change bumps the `@Database` version and adds a migration with a test; never
   `fallbackToDestructiveMigration`, it would drop unsent writes.

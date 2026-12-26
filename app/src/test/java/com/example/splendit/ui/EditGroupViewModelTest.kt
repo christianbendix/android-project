@@ -48,7 +48,7 @@ class EditGroupViewModelTest {
         assertEquals("Kitchen K5", g.name)
         assertEquals("Shared groceries", g.description)
         assertEquals(setOf(ME, "oliver", "lucas", "mads"), g.members.toSet())
-        val notes = g.messages.filterIsInstance<Message.System>().takeLast(4).map { it.text }
+        val notes = g.messages.filterIsInstance<Message.Change>().map { it.text }
         assertTrue(notes.toString(), "You removed Ida" in notes && "You added Mads" in notes)
     }
 

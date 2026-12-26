@@ -25,28 +25,49 @@ enum class Currency(val code: String) { DKK("DKK"), EUR("EUR") }
  */
 enum class SyncStatus { PENDING, SYNCED, FAILED }
 
+/**
+ * Something in a group, as the repository assembles it from the server's records and my
+ * unsent writes. The group screen lists the transactions ([Expense], [Payment]); the others are
+ * the group's history.
+ */
 sealed interface Message {
     val id: String
     val sync: SyncStatus
 
+    /** A line of history with no author, e.g. "Mads created the group". */
     data class System(
         override val id: String,
         val text: String,
         override val sync: SyncStatus = SyncStatus.SYNCED
     ) : Message
 
-    data class Text(
+    /** An edit of the group by its admin, e.g. "You renamed the group to “Lisbon”". */
+    data class Change(
         override val id: String,
-        val from: String,
+        val by: String,
         val text: String,
+        val timestamp: Long,
         override val sync: SyncStatus = SyncStatus.SYNCED
     ) : Message
 
-    /** [uri] is null for the bundled demo photo. */
-    data class Image(
+    /** [from] asked [to] to pay what they owe them. */
+    data class Reminder(
         override val id: String,
         val from: String,
-        val uri: String?,
+        val to: String,
+        val amount: Double,
+        val timestamp: Long,
+        override val sync: SyncStatus = SyncStatus.SYNCED
+    ) : Message
+
+    /** A settlement: [from] paid [to] their share of [expenseId]. */
+    data class Payment(
+        override val id: String,
+        val from: String,
+        val to: String,
+        val amount: Double,
+        val expenseId: String,
+        val timestamp: Long,
         override val sync: SyncStatus = SyncStatus.SYNCED
     ) : Message
 

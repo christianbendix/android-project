@@ -30,9 +30,6 @@ interface GroupRepository {
     /** Changes made by other members, for notifications. Never includes my own writes. */
     val events: Flow<GroupEvent> get() = emptyFlow()
 
-    /** False when photos in the chat can't be shared with the other members yet. */
-    val supportsPhotos: Boolean get() = true
-
     /** Whether the phone is online and when data was last loaded, for the offline banner. */
     val syncState: StateFlow<SyncState> get() = ALWAYS_ONLINE
 
@@ -74,8 +71,6 @@ interface GroupRepository {
     /** Changes my name and phone (E.164) for everyone. */
     fun updateProfile(name: String, phone: String)
 
-    fun sendText(groupId: String, text: String)
-    fun sendImage(groupId: String, uri: String)
     fun postExpense(
         groupId: String,
         title: String,
@@ -192,6 +187,7 @@ class InMemoryGroupRepository(
     ) = update(groupId) { g ->
         if (g.createdBy != me) return@update g
         val kept = members.distinct().let { if (me in it) it else listOf(me) + it }
+        val now = clock()
         val notes = buildList {
             if (name.isNotBlank() && name.trim() != g.name) {
                 add("You renamed the group to “${name.trim()}”")
@@ -208,31 +204,22 @@ class InMemoryGroupRepository(
                 description = description.trim(),
                 members = kept
             )
-        ) { acc, note -> acc.plus(Message.System(nextId(), note)) }
+        ) { acc, note -> acc.plus(Message.Change(nextId(), me, note, now)) }
     }
 
     override fun remind(groupId: String, personId: String) = update(groupId) { g ->
         val owed = Ledger.debts(g).filter { it.from == personId && it.to == me }
             .sumOf { it.amount }
         if (personId == me || owed < 0.005) return@update g
-        g.copy(reminded = g.reminded + (personId to clock())).plus(
-            Message.System(
-                nextId(),
-                "You reminded ${person(personId).shortName} to pay you ${format(owed)}"
-            )
-        )
+        val now = clock()
+        g.copy(reminded = g.reminded + (personId to now))
+            .plus(Message.Reminder(nextId(), me, personId, owed, now))
     }
 
     override fun updateProfile(name: String, phone: String) {
         if (name.isBlank()) return
         _profile.value = Profile(name.trim(), phone.trim().ifEmpty { _profile.value.phone })
     }
-
-    override fun sendText(groupId: String, text: String) =
-        update(groupId) { it.plus(Message.Text(nextId(), me, text)) }
-
-    override fun sendImage(groupId: String, uri: String) =
-        update(groupId) { it.plus(Message.Image(nextId(), me, uri)) }
 
     override fun postExpense(
         groupId: String,
@@ -269,8 +256,6 @@ class InMemoryGroupRepository(
             .firstOrNull { it.id == expenseId }
         val (paid, share) = Ledger.pay(g, expenseId, personId) ?: return@update g
         if (expense == null) return@update g
-        val who = if (personId == me) "You" else person(personId).shortName
-        val to = if (expense.payer == me) "you" else person(expense.payer).shortName
-        paid.plus(Message.System(nextId(), "$who sent ${format(share)} to $to"))
+        paid.plus(Message.Payment(nextId(), personId, expense.payer, share, expenseId, clock()))
     }
 }

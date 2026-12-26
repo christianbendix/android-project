@@ -8,7 +8,6 @@ import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.data.remote.ExpenseRecord
 import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
-import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
 import com.example.splendit.data.remote.ReminderRecord
@@ -113,8 +112,12 @@ class OfflineGroupRepositoryTest {
 
     private fun OfflineGroupRepository.g1() = group("g1")!!
 
+    /** The generic write in these tests: a small expense (chat was dropped from the spec). */
+    private fun OfflineGroupRepository.postNote(title: String) =
+        postExpense("g1", title, 10.0, "u1", PayMethod.EVEN, listOf("u1", "u2"), null, date = DAY)
+
     private fun OfflineGroupRepository.text() =
-        g1().messages.filterIsInstance<Message.Text>().single()
+        g1().messages.filterIsInstance<Message.Expense>().single()
 
     @Test
     fun loadsGroupsOnLogin_andWorksOutWhatTheSignedInUserOwes() = runTest {
@@ -196,7 +199,9 @@ class OfflineGroupRepositoryTest {
         assertEquals("u1", payment.from)
         assertEquals("u2", payment.to)
         assertEquals(15_000L, payment.amountOre)
-        assertEquals("You paid Sofie 150 kr", (repo.g1().messages.last() as Message.System).text)
+        val shown = repo.g1().messages.last() as Message.Payment
+        assertEquals(Triple("u1", "u2", 150.0), Triple(shown.from, shown.to, shown.amount))
+        assertEquals(SyncStatus.SYNCED, shown.sync)
 
         repo.pay("g1", "e1", "u1")
         runCurrent()
@@ -232,7 +237,8 @@ class OfflineGroupRepositoryTest {
         runCurrent()
 
         assertEquals(150.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
-        assertEquals("Sofie paid you 150 kr", (repo.g1().messages.last() as Message.System).text)
+        val shown = repo.g1().messages.last() as Message.Payment
+        assertEquals(Triple("u2", "u1", 150.0), Triple(shown.from, shown.to, shown.amount))
         assertEquals(
             listOf(GroupEvent.PaymentReceived("g1", "Roskilde 2026", "Sofie", "150 kr")),
             events
@@ -271,11 +277,11 @@ class OfflineGroupRepositoryTest {
         remote.lostResponse = true
 
         scheduler.online = false
-        repo.sendText("g1", "On my way")
+        repo.postNote("On my way")
         runCurrent()
 
-        val sent = repo.g1().messages.last() as Message.Text
-        assertEquals("On my way", sent.text)
+        val sent = repo.g1().messages.last() as Message.Expense
+        assertEquals("On my way", sent.title)
         assertEquals(SyncStatus.PENDING, sent.sync)
         scheduler.online = true
         scheduler.syncNow()
@@ -287,10 +293,13 @@ class OfflineGroupRepositoryTest {
         assertEquals(3, remote.createCalls)
         advanceTimeBy(60_000)
         assertEquals("no more attempts once it succeeded", 3, remote.createCalls)
-        assertEquals(1, remote.records.values.count { it is MessageRecord })
-        assertEquals(1, repo.g1().messages.count { it is Message.Text })
-        assertEquals(SyncStatus.SYNCED, repo.g1().messages.filterIsInstance<Message.Text>()[0].sync)
-        assertEquals("the user is told once", listOf(listOf("“On my way”")), notices)
+        assertEquals(1, remote.records.values.count { it is ExpenseRecord })
+        assertEquals(1, repo.g1().messages.count { it is Message.Expense })
+        assertEquals(
+            SyncStatus.SYNCED,
+            repo.g1().messages.filterIsInstance<Message.Expense>()[0].sync
+        )
+        assertEquals("the user is told once", listOf(listOf("On my way · 10 kr")), notices)
         assertTrue(db.outboxEntries().isEmpty())
     }
 
@@ -300,28 +309,32 @@ class OfflineGroupRepositoryTest {
         val repo = signedIn()
         remote.offline = true
 
+        // Sofie paid for the pizza; I pay her back straight away, all while offline.
         repo.postExpense(
             "g1",
             "Pizza",
             300.0,
-            "u1",
+            "u2",
             PayMethod.EVEN,
             listOf("u1", "u2"),
             null,
             date = DAY
         )
-        repo.sendText("g1", "Pizza is paid")
+        runCurrent()
+        repo.pay("g1", repo.text().id, "u1")
         advanceTimeBy(20_000)
 
         // Still usable offline: both show, neither has reached the server.
-        assertEquals(2, repo.g1().messages.count { it is Message.Expense || it is Message.Text })
-        assertTrue(remote.records.values.none { it is ExpenseRecord || it is MessageRecord })
+        assertEquals(1, repo.g1().messages.count { it is Message.Expense })
+        assertEquals(1, repo.g1().messages.count { it is Message.Payment })
+        assertTrue(remote.records.values.none { it is ExpenseRecord || it is PaymentRecord })
 
         remote.offline = false
         advanceTimeBy(Backoff.MAX_MILLIS)
 
-        val sent = remote.records.values.filter { it is ExpenseRecord || it is MessageRecord }
-        assertEquals(listOf("expenses", "messages"), sent.map { it.collection })
+        // The payment must not reach the server before its expense.
+        val sent = remote.records.values.filter { it is ExpenseRecord || it is PaymentRecord }
+        assertEquals(listOf("expenses", "payments"), sent.map { it.collection })
     }
 
     @Test
@@ -331,7 +344,7 @@ class OfflineGroupRepositoryTest {
         remote.rejectWith = 403
 
         scheduler.online = false
-        repo.sendText("g1", "Hi")
+        repo.postNote("Hi")
         runCurrent()
         assertEquals(SyncStatus.PENDING, repo.text().sync)
 
@@ -358,7 +371,7 @@ class OfflineGroupRepositoryTest {
         val repo = signedIn()
 
         scheduler.online = false
-        repo.sendText("g1", "Hi")
+        repo.postNote("Hi")
         runCurrent()
 
         // The token expired while offline: the server answers 401 and AuthInterceptor logs out.
@@ -373,14 +386,14 @@ class OfflineGroupRepositoryTest {
         val kept = db.outboxEntries().single()
         assertEquals(OutboxStatus.PENDING, kept.status)
         assertEquals("a 401 is not counted against the write", 0, kept.attempts)
-        assertTrue(remote.records.values.none { it is MessageRecord })
+        assertTrue(remote.records.values.none { it is ExpenseRecord })
 
         // Logging in again sends it.
         remote.rejectWith = null
         session.value = Session("fresh", peter.id, "${peter.id}@example.com", peter.name)
         runCurrent()
 
-        assertEquals("Hi", remote.records.values.filterIsInstance<MessageRecord>().single().text)
+        assertEquals("Hi", remote.records.values.filterIsInstance<ExpenseRecord>().single().title)
         assertTrue(db.outboxEntries().isEmpty())
         assertEquals(SyncStatus.SYNCED, repo.text().sync)
     }
@@ -493,10 +506,10 @@ class OfflineGroupRepositoryTest {
         val repo = signedIn()
         remote.failNextCreates = Int.MAX_VALUE
 
-        repo.sendText("g1", "Paid the ferry")
+        repo.postNote("Paid the ferry")
         advanceTimeBy(Backoff.GIVE_UP_MILLIS + Backoff.MAX_MILLIS)
 
-        val failed = repo.g1().messages.filterIsInstance<Message.Text>().single()
+        val failed = repo.g1().messages.filterIsInstance<Message.Expense>().single()
         assertEquals(SyncStatus.FAILED, failed.sync)
         assertEquals("not lost", 1, db.outboxEntries().size)
         val callsWhenFailed = remote.createCalls
@@ -507,9 +520,12 @@ class OfflineGroupRepositoryTest {
         repo.retry(failed.id)
         runCurrent()
 
-        assertEquals(SyncStatus.SYNCED, repo.g1().messages.filterIsInstance<Message.Text>()[0].sync)
-        assertEquals(1, remote.records.values.count { it is MessageRecord })
-        assertEquals(listOf(listOf("“Paid the ferry”")), notices)
+        assertEquals(
+            SyncStatus.SYNCED,
+            repo.g1().messages.filterIsInstance<Message.Expense>()[0].sync
+        )
+        assertEquals(1, remote.records.values.count { it is ExpenseRecord })
+        assertEquals(listOf(listOf("Paid the ferry · 10 kr")), notices)
     }
 
     @Test
@@ -517,10 +533,13 @@ class OfflineGroupRepositoryTest {
         remote.storeQuietly(trip)
         val repo = signedIn()
 
-        repo.sendText("g1", "Hello")
+        repo.postNote("Hello")
         runCurrent()
 
-        assertEquals(SyncStatus.SYNCED, repo.g1().messages.filterIsInstance<Message.Text>()[0].sync)
+        assertEquals(
+            SyncStatus.SYNCED,
+            repo.g1().messages.filterIsInstance<Message.Expense>()[0].sync
+        )
         assertTrue(notices.isEmpty())
     }
 
@@ -529,7 +548,7 @@ class OfflineGroupRepositoryTest {
         remote.storeQuietly(trip)
         val repo = signedIn()
         remote.offline = true
-        repo.sendText("g1", "Mine")
+        repo.postNote("Mine")
         runCurrent()
 
         session.value = null
@@ -543,10 +562,10 @@ class OfflineGroupRepositoryTest {
         assertTrue(
             "Sofie never sends Peter's write",
             remote.records.values.none {
-                it is MessageRecord
+                it is ExpenseRecord
             }
         )
-        assertTrue(repo.g1().messages.none { it is Message.Text })
+        assertTrue(repo.g1().messages.none { it is Message.Expense })
     }
 
     @Test
@@ -566,20 +585,22 @@ class OfflineGroupRepositoryTest {
         val repo = signedIn()
         remote.offline = true
         connectivity.online.value = false
-        repo.sendText("g1", "Queued")
+        repo.postNote("Queued")
         advanceTimeBy(60_000) // several failures: the next try is minutes away
 
         remote.offline = false
         connectivity.online.value = true
         runCurrent()
 
-        assertEquals(1, remote.records.values.count { it is MessageRecord })
+        assertEquals(1, remote.records.values.count { it is ExpenseRecord })
     }
 
     // Editing a group, reminders and the profile
 
-    private fun OfflineGroupRepository.notes() =
-        g1().messages.filterIsInstance<Message.System>().drop(2)
+    private fun OfflineGroupRepository.notes() = g1().messages.filterIsInstance<Message.Change>()
+
+    private fun OfflineGroupRepository.reminders() =
+        g1().messages.filterIsInstance<Message.Reminder>()
 
     @Test
     fun adminsEdit_showsAtOnceAsPending_andTheServerAppliesIt() = runTest {
@@ -719,9 +740,9 @@ class OfflineGroupRepositoryTest {
         repo.remind("g1", "u1")
         runCurrent()
 
-        val note = repo.notes().single()
-        assertEquals("You reminded Peter to pay you 150 kr", note.text)
-        assertEquals(SyncStatus.PENDING, note.sync)
+        val reminder = repo.reminders().single()
+        assertEquals(Triple("u2", "u1", 150.0), Triple(reminder.from, reminder.to, reminder.amount))
+        assertEquals(SyncStatus.PENDING, reminder.sync)
         assertTrue(repo.g1().reminded.containsKey("u1"))
 
         remote.offline = false
@@ -730,7 +751,7 @@ class OfflineGroupRepositoryTest {
         val sent = remote.records.values.filterIsInstance<ReminderRecord>().single()
         assertEquals(15_000L, sent.amountOre)
         assertEquals("u1", sent.to)
-        assertEquals(SyncStatus.SYNCED, repo.notes().single().sync)
+        assertEquals(SyncStatus.SYNCED, repo.reminders().single().sync)
         assertEquals(listOf(listOf("Reminder to Peter · 150 kr")), notices)
     }
 
@@ -744,7 +765,8 @@ class OfflineGroupRepositoryTest {
         runCurrent()
 
         assertEquals(GroupEvent.Reminder("g1", "Roskilde 2026", "Sofie", "150 kr"), events.single())
-        assertEquals("Sofie reminded you to pay 150 kr", repo.notes().single().text)
+        val received = repo.reminders().single()
+        assertEquals(Triple("u2", "u1", 150.0), Triple(received.from, received.to, received.amount))
 
         // Peter owes Mads nothing, so there is nothing to remind him of.
         repo.remind("g1", "u3")
