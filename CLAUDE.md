@@ -86,7 +86,13 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   repository inside a VM or screen.
 - **Navigation** — one `NavHost` in `ui/navigation/SplitwheelNavHost.kt`,
   routes defined centrally in `Routes`. Screens receive navigation callbacks,
-  never the `NavController`.
+  never the `NavController`. The bottom bar (FR-06) has the tabs in
+  `Routes.TABS` (Groups, Activity, Add expense, Profile) and shows on exactly
+  those screens; the active tab is `selected` in semantics. Activity is built
+  from `GroupRepository.groups` (so from Room, offline too) and shows my unsent
+  writes' status; Add expense picks a group, then opens it with the form open.
+  Creating a group is the **+** next to *Your groups* on Home. A message id is
+  only unique within its group: key a list that mixes groups by group and id.
 - **Theme** — `ui/theme/`. Take colours from `MaterialTheme.colorScheme` or
   `Sw.colors` (the full Splitwheel ramp) so light and dark mode both work.
   Dynamic colour is off.
