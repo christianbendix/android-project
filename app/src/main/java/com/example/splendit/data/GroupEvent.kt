@@ -29,6 +29,20 @@ sealed interface GroupEvent {
         val by: String
     ) : GroupEvent
 
+    /** FR-05-A: the admin changed a group I'm in: "Sofie renamed the group to “Lisbon”". */
+    data class GroupChanged(
+        override val groupId: String,
+        override val groupName: String,
+        val text: String
+    ) : GroupEvent
+
+    /** The admin deleted a group I was in; it is gone from the app. */
+    data class GroupDeleted(
+        override val groupId: String,
+        override val groupName: String,
+        val by: String
+    ) : GroupEvent
+
     /** An expense I'm on was edited, or deleted ([deleted]) by its creator. */
     data class ExpenseChanged(
         override val groupId: String,
@@ -67,6 +81,18 @@ sealed interface GroupEvent {
         val title: String,
         val decliner: String?,
         val payer: String
+    ) : GroupEvent
+
+    /**
+     * FR-07-E: the server drew the group's jackpot. Everyone in the group hears it, the winner
+     * too; under the wheel switch, since the draw is a wheel.
+     */
+    data class JackpotWon(
+        override val groupId: String,
+        override val groupName: String,
+        /** "You", or the winner's first name. */
+        val winner: String,
+        val amount: String
     ) : GroupEvent
 
     /** Someone asked me to pay what I owe them. */

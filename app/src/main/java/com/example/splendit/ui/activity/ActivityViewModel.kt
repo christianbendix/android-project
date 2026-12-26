@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Message
+import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.offlineBanner
@@ -64,7 +65,7 @@ class ActivityViewModel(
     private val me get() = repository.me
 
     private fun items(groups: List<Group>): List<ActivityItem> = groups
-        .flatMap { g -> g.messages.mapNotNull { item(g, it) } }
+        .flatMap { g -> g.messages.mapNotNull { item(g, it) } + listOfNotNull(myReady(g)) }
         .sortedByDescending { it.timestamp }
         .take(LIMIT)
 
@@ -76,7 +77,11 @@ class ActivityViewModel(
         val (kind, text, time, by, sync) = when (m) {
             is Message.Expense -> Entry(
                 ActivityKind.EXPENSE,
-                "${who(m.from)} added ${m.title} · ${money(m.total)}",
+                if (m.method == PayMethod.JACKPOT) {
+                    "${who(m.payer)} won the jackpot · ${money(m.total)}"
+                } else {
+                    "${who(m.from)} added ${m.title} · ${money(m.total)}"
+                },
                 m.timestamp,
                 m.from,
                 m.sync
@@ -123,6 +128,21 @@ class ActivityViewModel(
             is Message.System, is Message.Text -> return null
         }
         return activityItem(g, m.id, kind, text, time, sync.takeIf { by == me })
+    }
+
+    /** FR-07-E: my "ready" for the jackpot, while the server doesn't have it. */
+    private fun myReady(g: Group): ActivityItem? {
+        val j = g.jackpot ?: return null
+        val sync = j.myReadySync ?: return null
+        val id = j.myReadyId ?: return null
+        return activityItem(
+            g,
+            id,
+            ActivityKind.SPIN,
+            "You're ready for the jackpot draw · ${money(j.pot)}",
+            j.myReadyAt ?: return null,
+            sync
+        )
     }
 
     private fun activityItem(

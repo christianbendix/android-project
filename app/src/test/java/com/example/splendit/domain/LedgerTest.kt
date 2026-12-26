@@ -3,8 +3,10 @@ package com.example.splendit.domain
 import com.example.splendit.data.SeedData
 import com.example.splendit.data.SeedData.ME
 import com.example.splendit.data.model.Currency
+import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
+import com.example.splendit.data.model.SpinStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -177,5 +179,43 @@ class LedgerTest {
     fun initialsFromGroupName() {
         assertEquals("RS", Ledger.initials("roskilde summer 2027"))
         assertEquals("K", Ledger.initials("  Kitchen "))
+    }
+
+    /** The same cases as "delete group" in backend/scripts/test_rules.mjs. */
+    @Test
+    fun aGroupCanBeDeleted_onlyWhenEveryoneIsAtZero_thePotIsEmpty_andNoSpinWaits() {
+        val bill = expense().copy(participants = listOf(ME, "mads"))
+        val open = seed("g1").copy(members = listOf(ME, "mads"), messages = listOf(bill))
+        assertEquals(Ledger.DeleteProblem.UNSETTLED, Ledger.deleteProblem(open))
+
+        val settled = open.copy(messages = listOf(bill.copy(paid = setOf("mads"))))
+        assertNull(Ledger.deleteProblem(settled))
+        assertNull("no bills at all", Ledger.deleteProblem(open.copy(messages = emptyList())))
+
+        assertEquals(
+            Ledger.DeleteProblem.JACKPOT,
+            Ledger.deleteProblem(settled.copy(jackpot = Jackpot(max = 100.0, pot = 10.0)))
+        )
+        val waiting = Message.Spin(
+            id = "s1",
+            from = ME,
+            title = "Taxi",
+            total = 120.0,
+            participants = listOf(ME, "mads"),
+            shares = null,
+            status = SpinStatus.PENDING,
+            timestamp = 0,
+            date = 0
+        )
+        assertEquals(
+            Ledger.DeleteProblem.SPIN,
+            Ledger.deleteProblem(settled.copy(messages = settled.messages + waiting))
+        )
+        assertNull(
+            "a decided spin is history",
+            Ledger.deleteProblem(
+                settled.copy(messages = settled.messages + waiting.copy(status = SpinStatus.DRAWN))
+            )
+        )
     }
 }

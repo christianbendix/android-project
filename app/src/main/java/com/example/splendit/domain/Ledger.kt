@@ -3,6 +3,7 @@ package com.example.splendit.domain
 import com.example.splendit.data.model.Currency
 import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Message
+import com.example.splendit.data.model.SpinStatus
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -44,7 +45,23 @@ object Ledger {
     fun balanceOre(group: Group, personId: String): Long =
         (balance(group, personId) * 100).roundToLong()
 
-    fun canRemove(group: Group, personId: String): Boolean = balanceOre(group, personId) == 0L
+    /**
+     * FR-02-C: only at exactly 0 øre. FR-07: what they put in the jackpot is owed back at the
+     * draw, so they stay until it is drawn too. The server checks both.
+     */
+    /** Why the admin can't delete [group] yet, or null; the server checks the same (rules.js). */
+    enum class DeleteProblem { UNSETTLED, JACKPOT, SPIN }
+
+    fun deleteProblem(group: Group): DeleteProblem? = when {
+        group.members.any { balanceOre(group, it) != 0L } -> DeleteProblem.UNSETTLED
+        (group.jackpot?.pot ?: 0.0) >= 0.005 -> DeleteProblem.JACKPOT
+        group.messages.any { it is Message.Spin && it.status == SpinStatus.PENDING } ->
+            DeleteProblem.SPIN
+        else -> null
+    }
+
+    fun canRemove(group: Group, personId: String): Boolean = balanceOre(group, personId) == 0L &&
+        (group.jackpot?.contributionOf(personId) ?: 0.0) < 0.005
 
     /** [from] owes [to] [amount] in a group. */
     data class Debt(val from: String, val to: String, val amount: Double)

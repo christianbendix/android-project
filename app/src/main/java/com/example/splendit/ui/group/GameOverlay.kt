@@ -70,7 +70,7 @@ fun GameOverlay(game: GameUiState, viewModel: GroupViewModel) {
             verticalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterVertically)
         ) {
             when (game.type) {
-                PayMethod.WHEEL -> SpinWheel(
+                PayMethod.WHEEL, PayMethod.JACKPOT -> SpinWheel(
                     ids = game.participants,
                     labels = game.wheelLabels,
                     weights = game.wheelWeights,

@@ -6,6 +6,7 @@ import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
 import com.example.splendit.data.remote.GroupRemote
 import com.example.splendit.data.remote.HttpException
+import com.example.splendit.data.remote.JackpotReadyRecord
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
@@ -17,6 +18,7 @@ import com.example.splendit.data.remote.Snapshot
 import com.example.splendit.data.remote.SpinRecord
 import com.example.splendit.data.remote.SpinResponseRecord
 import com.example.splendit.data.remote.UserRecord
+import com.example.splendit.domain.JackpotRules
 import java.io.IOException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -47,12 +49,18 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
     /** If set, only creates of records with these ids are refused with [rejectWith]. */
     var rejectOnly: Set<String>? = null
 
+    /** Set false to lose the realtime echo of what is stored, as on a stream that is reconnecting. */
+    var echo = true
+
+    /** Runs after the next snapshot is taken, before it is returned: a write landing meanwhile. */
+    var afterSnapshot: (suspend () -> Unit)? = null
+
     private var live = Channel<RemoteChange>(Channel.UNLIMITED)
 
     override suspend fun fetchAll(): Snapshot {
         if (offline) throw IOException("offline")
         val all = records.values.toList()
-        return Snapshot(
+        val snapshot = Snapshot(
             groups = all.filterIsInstance<GroupRecord>(),
             expenses = all.filterIsInstance<ExpenseRecord>(),
             payments = all.filterIsInstance<PaymentRecord>(),
@@ -64,8 +72,14 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             expenseChanges = all.filterIsInstance<ExpenseChangeRecord>(),
             profilePhotos = all.filterIsInstance<ProfilePhotoRecord>(),
             spins = all.filterIsInstance<SpinRecord>(),
-            spinResponses = all.filterIsInstance<SpinResponseRecord>()
+            spinResponses = all.filterIsInstance<SpinResponseRecord>(),
+            jackpotReady = all.filterIsInstance<JackpotReadyRecord>()
         )
+        afterSnapshot?.let {
+            afterSnapshot = null
+            it()
+        }
+        return snapshot
     }
 
     override suspend fun fetchUsers(ids: Collection<String>): List<UserRecord> {
@@ -88,6 +102,23 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             val e = records[record.expense] as? ExpenseRecord
             val paid = records.values.any { it is PaymentRecord && it.expense == record.expense }
             if (e == null || e.deleted || paid || e.creator != record.by) throw HttpException(400)
+        }
+        // As jackpot.pb.js does: only for the full pot that is there now, once each.
+        if (record is JackpotReadyRecord) {
+            val g = records[record.group] as? GroupRecord ?: throw HttpException(400)
+            val again = records.values.any {
+                it is JackpotReadyRecord &&
+                    it.group == record.group &&
+                    it.user == record.user &&
+                    it.round == record.round
+            }
+            if (g.jackpotMaxOre <= 0 ||
+                g.jackpotPotOre < g.jackpotMaxOre ||
+                record.round != g.jackpotRound ||
+                again
+            ) {
+                throw HttpException(400)
+            }
         }
         if (failNextCreates > 0) {
             failNextCreates--
@@ -145,6 +176,39 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
         }
     }
 
+    /**
+     * The hook drawing group [groupId]'s jackpot (jackpot.pb.js): a bill paid by [winner] in
+     * which each member owes what they put in, then the pot starts again.
+     */
+    fun drawJackpot(groupId: String, winner: String, quietly: Boolean = false) {
+        val g = records[groupId] as GroupRecord
+        val participants = (g.members + g.jackpotShares.keys).distinct()
+        val bill = ExpenseRecord(
+            id = "jackpot${g.jackpotRound}",
+            group = groupId,
+            creator = winner,
+            title = "Jackpot",
+            amountOre = g.jackpotPotOre,
+            payer = winner,
+            method = ExpenseRecord.METHOD_JACKPOT,
+            date = 5_000,
+            participants = participants,
+            shares = participants.associateWith { g.jackpotShares[it] ?: 0L },
+            created = 5_000
+        )
+        val emptied = g.copy(
+            jackpotPotOre = 0,
+            jackpotShares = emptyMap(),
+            jackpotRound = g.jackpotRound + 1
+        )
+        records[bill.id] = bill
+        records[g.id] = emptied
+        if (!quietly) {
+            live.trySend(RemoteChange.Upsert(bill))
+            live.trySend(RemoteChange.Upsert(emptied))
+        }
+    }
+
     /** Stores without telling the realtime stream, as if it happened while disconnected. */
     fun storeQuietly(record: RemoteRecord) {
         records[record.id] = record
@@ -167,10 +231,11 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             incoming
         }
         records[record.id] = record
-        live.trySend(RemoteChange.Upsert(record))
+        if (echo) live.trySend(RemoteChange.Upsert(record))
         when (record) {
             is GroupChangeRecord -> apply(record)
             is ExpenseChangeRecord -> apply(record)
+            is PaymentRecord -> fillJackpot(record)
             is ProfileChangeRecord -> users = users.map {
                 if (it.id == record.user) {
                     it.copy(name = record.name, phone = record.phone.ifEmpty { it.phone })
@@ -202,15 +267,37 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
 
     private fun apply(change: GroupChangeRecord) {
         val g = records[change.group] as? GroupRecord ?: return
+        // As the hook does: the group is hidden from its members from now on.
+        if (change.kind == GroupChangeRecord.KIND_DELETE) {
+            records.remove(g.id)
+            return
+        }
         val edited = when (change.kind) {
             GroupChangeRecord.KIND_NAME -> g.copy(name = change.text)
             GroupChangeRecord.KIND_DESCRIPTION -> g.copy(description = change.text)
             GroupChangeRecord.KIND_ADD -> g.copy(members = (g.members + change.member).distinct())
             GroupChangeRecord.KIND_REMOVE -> g.copy(members = g.members - change.member)
+            GroupChangeRecord.KIND_JACKPOT -> g.copy(jackpotMaxOre = change.amountOre)
             else -> g
         }
         records[g.id] = edited
         live.trySend(RemoteChange.Upsert(edited))
+    }
+
+    /** FR-07-A, as the hook does: 10% of a paid share into the pot, but not for a jackpot win. */
+    private fun fillJackpot(payment: PaymentRecord) {
+        val g = records[payment.group] as? GroupRecord ?: return
+        val e = records[payment.expense] as? ExpenseRecord
+        if (e?.method == ExpenseRecord.METHOD_JACKPOT) return
+        val add = JackpotRules.contributionOre(payment.amountOre, g.jackpotPotOre, g.jackpotMaxOre)
+        if (add <= 0) return
+        val filled = g.copy(
+            jackpotPotOre = g.jackpotPotOre + add,
+            jackpotShares = g.jackpotShares +
+                (payment.from to (g.jackpotShares[payment.from] ?: 0L) + add)
+        )
+        records[g.id] = filled
+        live.trySend(RemoteChange.Upsert(filled))
     }
 
     /** Drops the realtime connection; the next [changes] call reconnects. */

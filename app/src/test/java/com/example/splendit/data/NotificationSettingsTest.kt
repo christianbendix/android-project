@@ -12,16 +12,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** FR-01-C: four notification types, each switched off on its own; FR-05's others always on. */
+/** FR-01-C: five notification types, each switched off on its own; FR-05's others always on. */
 class NotificationSettingsTest {
     private val expense = GroupEvent.NewExpense("g1", "Trip", "Sofie", "Pizza", "100 kr")
     private val changed = GroupEvent.ExpenseChanged("g1", "Trip", "Sofie", "Pizza", false)
     private val deleted = GroupEvent.ExpenseChanged("g1", "Trip", "Sofie", "Pizza", true)
     private val reminder = GroupEvent.Reminder("g1", "Trip", "Sofie", "100 kr")
     private val wheel = GroupEvent.WheelResult("g1", "Trip", "Mads", "Pizza", "300 kr")
+    private val jackpot = GroupEvent.JackpotWon("g1", "Trip", "Mads", "500 kr")
     private val added = GroupEvent.AddedToGroup("g1", "Trip", "Sofie")
     private val removed = GroupEvent.RemovedFromGroup("g1", "Trip", "Sofie")
-    private val all = listOf(expense, changed, deleted, reminder, wheel, added, removed)
+    private val renamed = GroupEvent.GroupChanged("g1", "Trip", "Sofie renamed the group")
+    private val all =
+        listOf(expense, changed, deleted, reminder, wheel, jackpot, added, removed, renamed)
 
     private fun allowed(s: NotificationSettings) = all.filter(s::allows)
 
@@ -38,7 +41,9 @@ class NotificationSettingsTest {
             allowed(NotificationSettings(expenseChanged = false))
         )
         assertEquals(all - reminder, allowed(NotificationSettings(reminders = false)))
-        assertEquals(all - wheel, allowed(NotificationSettings(wheel = false)))
+        // The jackpot is drawn with the wheel, so it is under the same switch.
+        assertEquals(all - wheel - jackpot, allowed(NotificationSettings(wheel = false)))
+        assertEquals(all - renamed, allowed(NotificationSettings(groupChanges = false)))
     }
 
     @Test
@@ -47,7 +52,8 @@ class NotificationSettingsTest {
             newExpense = false,
             expenseChanged = false,
             reminders = false,
-            wheel = false
+            wheel = false,
+            groupChanges = false
         )
         assertEquals(listOf(added, removed), allowed(off))
     }
@@ -77,9 +83,12 @@ class NotificationSettingsTest {
 
         assertEquals(NotificationSettings(newExpense = false), store.settings.first())
 
-        store.update { it.copy(wheel = false, newExpense = true) }
+        store.update { it.copy(wheel = false, newExpense = true, groupChanges = false) }
 
-        assertEquals(NotificationSettings(wheel = false), store.settings.first())
+        assertEquals(
+            NotificationSettings(wheel = false, groupChanges = false),
+            store.settings.first()
+        )
         dir.deleteRecursively()
     }
 }

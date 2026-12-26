@@ -10,6 +10,7 @@ import com.example.splendit.data.remote.ExpenseChangeRecord
 import com.example.splendit.data.remote.ExpenseRecord
 import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
+import com.example.splendit.data.remote.JackpotReadyRecord
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
@@ -421,6 +422,27 @@ class OfflineGroupRepositoryTest {
 
         assertEquals(-150.0, Ledger.balance(repo.g1(), "u1"), 1e-9)
         assertEquals("Mads", (events.single() as GroupEvent.NewExpense).by)
+    }
+
+    @Test
+    fun aWriteSentWhileAReloadIsInFlight_staysSynced() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        scheduler.online = false
+        repo.postNote("Groceries")
+        runCurrent()
+        assertEquals(SyncStatus.PENDING, repo.text().sync)
+
+        // Reconnecting loads twice (the retry, then on Connected). The last snapshot is taken,
+        // then the write goes out before that reload is saved, and its realtime echo is lost.
+        remote.echo = false
+        remote.afterSnapshot = { remote.afterSnapshot = { scheduler.syncer.drain() } }
+        remote.disconnect()
+        advanceTimeBy(1_001)
+
+        assertEquals(1, remote.records.values.count { it is ExpenseRecord })
+        val shown = repo.g1().messages.filterIsInstance<Message.Expense>().singleOrNull()
+        assertEquals("still shown, as sent", SyncStatus.SYNCED, shown?.sync)
     }
 
     @Test
@@ -971,7 +993,7 @@ class OfflineGroupRepositoryTest {
     }
 
     @Test
-    fun anotherAdminsEdit_isAppliedLive_butIsNoNotification() = runTest {
+    fun anotherAdminsEdit_isAppliedLive_andNotified() = runTest {
         remote.storeQuietly(trip)
         val repo = signedIn()
 
@@ -982,7 +1004,11 @@ class OfflineGroupRepositoryTest {
 
         assertEquals("Lisbon", repo.g1().name)
         assertEquals("Sofie renamed the group to “Lisbon”", repo.notes().single().text)
-        assertTrue(events.isEmpty())
+        // FR-05-A, under the group's name from before the change.
+        assertEquals(
+            GroupEvent.GroupChanged("g1", "Roskilde 2026", "Sofie renamed the group to “Lisbon”"),
+            events.single()
+        )
     }
 
     @Test
@@ -1532,5 +1558,303 @@ class OfflineGroupRepositoryTest {
 
         val bill = repo.g1().messages.filterIsInstance<Message.Expense>().single()
         assertEquals(ExpenseDate.day(DAY + 5 * 60 * 60 * 1_000L), bill.date)
+    }
+
+    // Jackpot (FR-07)
+
+    /** Roskilde with a full 30 kr pot, all of it Sofie's. */
+    private val fullPot = trip.copy(
+        jackpotMaxOre = 3_000,
+        jackpotPotOre = 3_000,
+        jackpotShares = mapOf("u2" to 3_000L)
+    )
+
+    @Test
+    fun theAdminTurnsOnTheJackpot_shownAtOnceWhilePending_offline_thenTheServerHasIt() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn(sofie)
+        remote.offline = true
+
+        repo.setJackpot("g1", 500.0)
+        runCurrent()
+
+        assertEquals(500.0, repo.g1().jackpot!!.max, 1e-9)
+        val note = repo.notes().single()
+        assertEquals("You set the jackpot to 500 kr" to SyncStatus.PENDING, note.text to note.sync)
+        assertEquals(1, db.outboxEntries().size)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertEquals(50_000L, (remote.records["g1"] as GroupRecord).jackpotMaxOre)
+        assertEquals(SyncStatus.SYNCED, repo.notes().single().sync)
+        assertEquals(500.0, repo.g1().jackpot!!.max, 1e-9)
+    }
+
+    @Test
+    fun aJackpotChangeTheServerRefuses_isFailed_notApplied_andCanBeRetried() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn(sofie)
+        remote.rejectWith = 400
+
+        repo.setJackpot("g1", 500.0)
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertEquals(SyncStatus.FAILED, repo.notes().single().sync)
+        assertNull("a refused edit isn't applied", repo.g1().jackpot)
+
+        remote.rejectWith = null
+        repo.retry(repo.notes().single().id)
+        runCurrent()
+        assertEquals(500.0, repo.g1().jackpot!!.max, 1e-9)
+    }
+
+    @Test
+    fun onlyTheAdmin_andNeverBelowThePot_orOffWhileItHoldsMoney() = runTest {
+        remote.storeQuietly(fullPot)
+        val firstRun = Job()
+        val member = signedIn(process = CoroutineScope(coroutineContext + firstRun))
+        member.setJackpot("g1", 100.0)
+        runCurrent()
+        assertTrue("not the admin", db.outboxEntries().isEmpty())
+        firstRun.cancel()
+
+        val admin = signedIn(sofie)
+        admin.setJackpot("g1", 20.0)
+        admin.setJackpot("g1", 0.0)
+        runCurrent()
+        assertTrue("the pot holds 30 kr", db.outboxEntries().isEmpty())
+    }
+
+    @Test
+    fun aPaidShareFillsThePot_asTheServerCountsIt_andItReadsOfflineAfterARestart() = runTest {
+        remote.storeQuietly(trip.copy(jackpotMaxOre = 50_000))
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val firstRun = Job()
+        val repo = signedIn(process = CoroutineScope(coroutineContext + firstRun))
+
+        repo.pay("g1", "e1", "u1")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val pot = repo.g1().jackpot!!
+        assertEquals("10% of my 150 kr", 15.0, pot.pot, 1e-9)
+        assertEquals(15.0, pot.contributionOf("u1"), 1e-9)
+        assertFalse(pot.full)
+        firstRun.cancel()
+
+        remote.offline = true
+        val offline = signedIn()
+        assertEquals(15.0, offline.g1().jackpot!!.pot, 1e-9)
+    }
+
+    @Test
+    fun myReady_isPendingOffline_counts_andIsSentOnce() = runTest {
+        // Activity is read mid-test, so its view model needs Main until the end.
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        try {
+            readyOfflineThenSent()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    private fun TestScope.readyOfflineThenSent() {
+        remote.storeQuietly(fullPot)
+        val repo = signedIn()
+        remote.offline = true
+
+        repo.readyForJackpot("g1")
+        runCurrent()
+
+        val pot = repo.g1().jackpot!!
+        assertEquals(setOf("u1"), pot.ready)
+        assertEquals(SyncStatus.PENDING, pot.myReadySync)
+        val activity = ActivityViewModel(repo, clock = { clock() }).uiState.value
+        val mine = activity.items.single { it.id == pot.myReadyId }
+        assertEquals("Activity shows it too", SyncStatus.PENDING, mine.sync)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val sent = remote.records.values.filterIsInstance<JackpotReadyRecord>().single()
+        assertEquals(Triple("g1", "u1", 0), Triple(sent.group, sent.user, sent.round))
+        assertNull("through: nothing left to show", repo.g1().jackpot!!.myReadySync)
+        assertEquals(setOf("u1"), repo.g1().jackpot!!.ready)
+
+        repo.readyForJackpot("g1")
+        runCurrent()
+        assertEquals("once each", 1, remote.records.values.count { it is JackpotReadyRecord })
+    }
+
+    @Test
+    fun aReadyTheServerRefuses_isFailed_doesntCount_andCanBeRetried() = runTest {
+        remote.storeQuietly(fullPot)
+        val repo = signedIn()
+        remote.rejectWith = 400
+
+        repo.readyForJackpot("g1")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val refused = repo.g1().jackpot!!
+        assertEquals(SyncStatus.FAILED, refused.myReadySync)
+        assertTrue("refused, it doesn't count", refused.ready.isEmpty())
+
+        remote.rejectWith = null
+        repo.retry(refused.myReadyId!!)
+        runCurrent()
+        assertEquals(setOf("u1"), repo.g1().jackpot!!.ready)
+        assertNull(repo.g1().jackpot!!.myReadySync)
+    }
+
+    @Test
+    fun theServersJackpotDraw_isABillPaidByTheWinner_andEveryoneHears_theWinnerToo() = runTest {
+        remote.storeQuietly(fullPot)
+        val repo = signedIn()
+
+        remote.drawJackpot("g1", winner = "u1")
+        runCurrent()
+
+        val bill = repo.g1().messages.filterIsInstance<Message.Expense>().single()
+        assertEquals(PayMethod.JACKPOT to "u1", bill.method to bill.payer)
+        assertEquals(SpinStatus.DRAWN to "u1", bill.spin!!.status to bill.spin!!.winner)
+        assertEquals("everyone had the same chance", listOf(1.0, 1.0, 1.0), bill.spin!!.weights)
+        assertFalse("a win can't be edited", bill.editableBy("u1"))
+        val debt = Ledger.debts(repo.g1()).single()
+        assertEquals(
+            "Sofie sends what she put in",
+            Triple("u2", "u1", 30.0),
+            Triple(debt.from, debt.to, debt.amount)
+        )
+        assertEquals(
+            listOf(GroupEvent.JackpotWon("g1", "Roskilde 2026", "You", "30 kr")),
+            events
+        )
+        val emptied = repo.g1().jackpot!!
+        assertEquals(
+            Triple(0.0, 1, emptySet<String>()),
+            Triple(emptied.pot, emptied.round, emptied.ready)
+        )
+    }
+
+    @Test
+    fun someoneWithMoneyInThePot_isNotRemoved() = runTest {
+        remote.storeQuietly(fullPot.copy(admin = "u1", jackpotShares = mapOf("u3" to 3_000L)))
+        val repo = signedIn()
+
+        repo.updateGroup("g1", "Roskilde 2026", "Tent and food", listOf("u1", "u2"))
+        runCurrent()
+
+        assertTrue(db.outboxEntries().isEmpty())
+        assertTrue("u3" in repo.g1().members)
+    }
+
+    // Deleting a group: the admin, once everyone is settled up
+
+    @Test
+    fun theAdminDeletesASettledGroup_hiddenAtOnceWhilePending_offline_thenGone() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn(sofie)
+        remote.offline = true
+
+        repo.deleteGroup("g1")
+        runCurrent()
+
+        val g = repo.g1()
+        assertEquals("hidden from Home while it's on its way", SyncStatus.PENDING, g.deleting)
+        val note = repo.notes().single()
+        assertEquals("You deleted the group" to SyncStatus.PENDING, note.text to note.sync)
+        assertEquals(1, db.outboxEntries().size)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertNull("the server hid it", remote.records["g1"])
+        assertNull(repo.group("g1"))
+        assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    @Test
+    fun aDeleteTheServerRefuses_bringsTheGroupBack_withTheDeleteFailed() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn(sofie)
+        remote.rejectWith = 400
+
+        repo.deleteGroup("g1")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertNull("back on Home", repo.g1().deleting)
+        assertEquals(SyncStatus.FAILED, repo.notes().single().sync)
+
+        remote.rejectWith = null
+        repo.retry(repo.notes().single().id)
+        runCurrent()
+        assertNull(repo.group("g1"))
+    }
+
+    @Test
+    fun onlyTheAdmin_andOnlyOnceEveryoneIsSettledUp_deletesTheGroup() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2"))
+        val firstRun = Job()
+        val member = signedIn(process = CoroutineScope(coroutineContext + firstRun))
+        member.deleteGroup("g1")
+        runCurrent()
+        assertTrue("not the admin", db.outboxEntries().isEmpty())
+        firstRun.cancel()
+
+        val admin = signedIn(sofie)
+        admin.deleteGroup("g1")
+        runCurrent()
+        assertTrue("Peter and Mads still owe Sofie", db.outboxEntries().isEmpty())
+        assertNull(admin.g1().deleting)
+    }
+
+    @Test
+    fun theAdminDeletingTheGroup_dropsItForTheOthers_andSaysWho() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+
+        remote.push(
+            GroupChangeRecord("c1", "g1", "u2", GroupChangeRecord.KIND_DELETE, "", "", 3_000)
+        )
+        runCurrent()
+
+        assertNull(repo.group("g1"))
+        assertEquals(GroupEvent.GroupDeleted("g1", "Roskilde 2026", "Sofie"), events.single())
+    }
+
+    @Test
+    fun aGroupDeletedWhileIWasAway_isGoneAfterTheReload_andStillNotified() = runTest {
+        remote.storeQuietly(trip)
+        val firstRun = Job()
+        signedIn(process = CoroutineScope(coroutineContext + firstRun))
+        firstRun.cancel()
+        remote.storeQuietly(
+            GroupChangeRecord("c1", "g1", "u2", GroupChangeRecord.KIND_DELETE, "", "", 3_000)
+        )
+        remote.records.remove("g1")
+
+        val repo = signedIn()
+
+        assertNull(repo.group("g1"))
+        assertEquals(GroupEvent.GroupDeleted("g1", "Roskilde 2026", "Sofie"), events.single())
+    }
+
+    @Test
+    fun aNewGroupWithAJackpot_sendsTheGroupFirst_thenTheJackpot() = runTest {
+        val repo = signedIn(sofie)
+        remote.offline = true
+
+        val id = repo.createGroup("Padel", "", null, listOf("u1"), jackpotMax = 200.0)
+        runCurrent()
+
+        assertEquals(200.0, repo.group(id)!!.jackpot!!.max, 1e-9)
+        assertEquals(2, db.outboxEntries().size)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertEquals(20_000L, (remote.records.getValue(id) as GroupRecord).jackpotMaxOre)
+        assertTrue(db.outboxEntries().isEmpty())
     }
 }

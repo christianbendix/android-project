@@ -153,7 +153,68 @@ function uniformFromDigits(digits) {
 /** A spin nobody fully agreed to within this long falls back to a normal split (FR-07). */
 const SPIN_CONSENT_MS = 24 * 60 * 60 * 1000
 
+/** FR-07-A: each paid share adds this much of itself to the jackpot. Same as JackpotRules. */
+const JACKPOT_RATE_PERCENT = 10
+
+/** The highest jackpot max, in øre (100,000 kr). */
+const JACKPOT_MAX_ORE = 10000000
+
+/**
+ * FR-07-A. What a paid share of [paidOre] adds to a pot holding [potOre] of [maxOre]: 10% of
+ * it, rounded to whole øre, never past the max. 0 when the jackpot is off.
+ */
+function jackpotContribution(paidOre, potOre, maxOre) {
+  if (!(maxOre > 0) || !(paidOre > 0)) return 0
+  const tenth = Math.round((paidOre * JACKPOT_RATE_PERCENT) / 100)
+  return Math.max(0, Math.min(tenth, maxOre - potOre))
+}
+
+/** FR-07. Why the admin can't set the jackpot max to [maxOre] (0: off), or null. */
+function jackpotChangeProblem(maxOre, potOre) {
+  if (!Number.isInteger(maxOre) || maxOre < 0) return "The jackpot max must be 0 or more."
+  if (maxOre > JACKPOT_MAX_ORE) return "The jackpot max is at most 100,000 kr."
+  if (maxOre < potOre) {
+    return maxOre === 0
+      ? "The pot has money in it, so it can't be turned off until it is drawn."
+      : "The pot already holds more than that."
+  }
+  return null
+}
+
+/**
+ * FR-07-E. Why [user] can't say they are ready for the draw of [round], or null. The pot must
+ * be full, and it must be the pot that is there now.
+ */
+function jackpotReadyProblem({ maxOre, potOre, members, user, round, currentRound, alreadyReady }) {
+  if (!(maxOre > 0)) return "This group has no jackpot."
+  if (!members.includes(user)) return "Only members of the group take part."
+  if (round !== currentRound) return "That jackpot has already been drawn."
+  if (potOre < maxOre) return "The jackpot isn't full yet."
+  if (alreadyReady) return "You are already ready."
+  return null
+}
+
+/**
+ * Why the admin can't delete the group, or null. Every member must be at exactly 0 øre
+ * ([balanceOre], from what the server has), the jackpot pot empty, and no spin waiting for
+ * answers, since it could still make someone pay.
+ */
+function deleteGroupProblem({ members, expenses, payments, potOre, pendingSpins }) {
+  if (members.some((m) => balanceOre(m, expenses, payments) !== 0)) {
+    return "Everyone must be settled up before the group can be deleted."
+  }
+  if (potOre > 0) return "The jackpot has money in it. Draw it before deleting the group."
+  if (pendingSpins > 0) return "A spin is waiting for answers. Let it finish first."
+  return null
+}
+
 module.exports = {
+  deleteGroupProblem,
+  JACKPOT_RATE_PERCENT,
+  JACKPOT_MAX_ORE,
+  jackpotContribution,
+  jackpotChangeProblem,
+  jackpotReadyProblem,
   spinProblem,
   spinWeights,
   pickIndex,

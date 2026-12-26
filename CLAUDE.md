@@ -67,6 +67,31 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   the database copy, not `state`, which can lag between the two start-up
   reloads. Any draw in the app (only `InMemoryGroupRepository`, standing in
   for the server) uses `SecureRandom().asKotlinRandom()`, injected.
+- **The jackpot** (FR-07, FR-07-A, FR-07-E; the Shoulds, ratings and covering,
+  are not built) is the server's too. The admin turns it on with a max (a
+  `group_changes` record of kind `jackpot`, `amount_ore`; 0 turns it off, never
+  below what the pot holds). Each paid share adds 10% to the pot, up to the max
+  (`JackpotRules.contributionOre`, `jackpotContribution`); paying back a win adds
+  nothing. Only `pb_hooks/jackpot.pb.js` sets the group's `jackpot_*` fields.
+  When the pot is full, members say they are ready (`readyForJackpot`,
+  `jackpot_ready`, once per `jackpot_round`); the last one makes the server draw
+  (`jackpot.js`, in a transaction): every member has the same chance, and the
+  win is an expense with method `jackpot`, paid by the winner, in which each
+  member owes what they put in. Then the pot starts again from 0. The bill
+  carries a `jackpotSpin`, so the group screen plays it like a spin, and its
+  arrival is `GroupEvent.JackpotWon` for everyone, the winner too (the wheel
+  switch). Someone with money in the pot can't be removed (`Ledger.canRemove`).
+  The admin can also turn it on when creating the group (`createGroup(jackpotMax)`
+  queues the `jackpot` change right behind the group).
+- **Deleting a group** is a `group_changes` record of kind `delete`, admin only,
+  once every member is at exactly 0 øre, the pot is empty and no spin waits
+  (`Ledger.deleteProblem`, `deleteGroupProblem` in `rules.js`). The hook marks
+  the group `deleted`: it is hidden from its members (the list rule), keeps its
+  history, and `pb_hooks/deleted_groups.pb.js` refuses any more writes to it.
+  While my delete is Pending the group is `Group.deleting`: hidden from Home
+  and Add expense, but its note (and status) stays on Activity; a refused one
+  brings the group back. Others drop it when the record arrives
+  (`GroupEvent.GroupDeleted`, no switch, like being removed).
 - **The signed-in user** is `GroupRepository.me` (the session's user id).
   There is no global "me" constant: pass `me` into `Ledger` and `ExpenseDraft`.
   `SeedData.ME` exists only for the seeded test data.
@@ -156,11 +181,12 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   `MainActivity` → `SplitwheelApp(openGroupId)`. `GroupEvent` holds only what
   FR-05 notifies: a new expense that includes me, an expense I'm on changed or
   deleted, a reminder, the wheel (a spin asking me, its result, or its
-  fallback to a split; not for the one who said no), and me added to or removed from a
-  group. Payments and other group edits are not events; they show in the group
-  and on Activity. Profile has exactly the four FR-01-C switches (new expense,
-  expense changed, reminder, wheel; `NotificationSettings`, stored on the
-  phone), and `AppContainer` drops the events switched off. Added/removed have no
+  fallback to a split; not for the one who said no; a jackpot draw), me added to or removed from a
+  group, and (FR-05-A) any other change the admin makes to a group I'm in
+  (`GroupChanged`, in the words of its chat note). Payments are not events;
+  they show in the group and on Activity. Profile has exactly the five FR-01-C
+  switches (new expense, expense changed, reminder, wheel, group changes;
+  `NotificationSettings`, stored on the phone), and `AppContainer` drops the events switched off. Added/removed have no
   switch. A new event type needs a switch or a reason it has none. Sync notices use their own "Sync" channel (`AndroidSyncNotifier`) and can't
   be switched off: they are request status feedback.
 - **Reliability tests** — JVM: `OfflineGroupRepositoryTest`,

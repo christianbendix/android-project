@@ -152,7 +152,10 @@ fun SplitwheelApp(
                 Routes.GROUP_INFO,
                 arguments = listOf(navArgument(Routes.ARG_GROUP_ID) { type = NavType.StringType })
             ) {
-                EditGroupScreen(onBack = { navController.popBackStack() })
+                EditGroupScreen(
+                    onBack = { navController.popBackStack() },
+                    onDeleted = { navController.popBackStack(Routes.HOME, inclusive = false) }
+                )
             }
         }
     }

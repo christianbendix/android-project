@@ -3,7 +3,9 @@ package com.example.splendit.ui
 import androidx.lifecycle.SavedStateHandle
 import com.example.splendit.R
 import com.example.splendit.data.InMemoryGroupRepository
+import com.example.splendit.data.SeedData
 import com.example.splendit.data.SeedData.ME
+import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.ui.editgroup.EditGroupViewModel
@@ -13,6 +15,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -169,5 +172,130 @@ class EditGroupViewModelTest {
         vm.onNameChange("K".repeat(40))
         assertTrue(vm.save())
         assertEquals("K".repeat(40), repo.group("g2")!!.name)
+    }
+
+    // Jackpot (FR-07)
+
+    private fun withJackpot(groupId: String, jackpot: Jackpot) = InMemoryGroupRepository(
+        initial = SeedData.groups.map { if (it.id == groupId) it.copy(jackpot = jackpot) else it }
+    )
+
+    private fun open(repo: InMemoryGroupRepository, groupId: String) =
+        EditGroupViewModel(repo, SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to groupId)))
+
+    @Test
+    fun theAdminTurnsOnTheJackpot_withTheSwitch_andCanChangeTheMax() = runTest {
+        val vm = open("g2")
+        assertFalse(vm.uiState.value.jackpotOn)
+        assertTrue(vm.uiState.value.jackpotHint.startsWith("Off."))
+
+        vm.onJackpotToggle(true)
+        assertEquals("starts with a max to change", "500", vm.uiState.value.jackpot)
+        vm.onJackpotChange("")
+        assertEquals("Enter the max for the pot", vm.uiState.value.jackpotHint)
+        assertFalse(vm.uiState.value.canSave)
+        vm.onJackpotChange("500")
+
+        assertTrue(vm.uiState.value.canSave)
+        assertEquals(
+            "The pot starts empty · each paid share adds 10%",
+            vm.uiState.value.jackpotHint
+        )
+        assertTrue(vm.save())
+        val g = repo.group("g2")!!
+        assertEquals(500.0, g.jackpot!!.max, 1e-9)
+        assertTrue(
+            g.messages.any {
+                it is Message.Change &&
+                    it.text == "You set the jackpot to 500 kr"
+            }
+        )
+    }
+
+    @Test
+    fun theMax_cantGoBelowThePot_norOffWhileItHoldsMoney() = runTest {
+        val vm = open(withJackpot("g2", Jackpot(500.0, 120.0, mapOf("ida" to 120.0))), "g2")
+        assertTrue(vm.uiState.value.jackpotOn)
+        assertEquals("500", vm.uiState.value.jackpot)
+        assertEquals("120 kr in the pot · each paid share adds 10%", vm.uiState.value.jackpotHint)
+
+        vm.onJackpotChange("100")
+        assertTrue(vm.uiState.value.jackpotError)
+        assertEquals("The pot already holds 120 kr", vm.uiState.value.jackpotHint)
+        assertFalse(vm.uiState.value.canSave)
+
+        vm.onJackpotToggle(false)
+        assertEquals(
+            "The pot holds 120 kr, so it stays on until it's drawn",
+            vm.uiState.value.jackpotHint
+        )
+        assertFalse(vm.uiState.value.canSave)
+        vm.onJackpotToggle(true)
+        vm.onJackpotChange("1.2.3")
+        assertEquals("Enter the max for the pot", vm.uiState.value.jackpotHint)
+        vm.onJackpotChange("abc")
+        assertEquals("only an amount can be typed", "", vm.uiState.value.jackpot)
+
+        vm.onJackpotChange("800")
+        assertTrue(vm.save())
+    }
+
+    @Test
+    fun someoneWithMoneyInThePot_cantBeRemoved_andTheRowSaysWhy() = runTest {
+        val vm = open(withJackpot("g2", Jackpot(500.0, 30.0, mapOf("oliver" to 30.0))), "g2")
+        val oliver = vm.uiState.value.members.single { it.id == "oliver" }
+        assertFalse(oliver.canRemove)
+        assertEquals("Has 30 kr in the jackpot", oliver.blockedReason)
+    }
+
+    @Test
+    fun otherMembers_seeTheJackpot_butCantChangeIt() = runTest {
+        val vm = open(withJackpot("g1", Jackpot(500.0, 120.0)), "g1")
+        assertFalse(vm.uiState.value.isAdmin)
+        assertEquals("120 kr of 500 kr", vm.uiState.value.jackpotSummary)
+        assertEquals(
+            "Off · only the admin can turn it on",
+            open(repo, "g1").uiState.value.jackpotSummary
+        )
+    }
+
+    @Test
+    fun theAdminTurnsAnEmptyJackpotOff() = runTest {
+        val r = withJackpot("g2", Jackpot(500.0, 0.0))
+        val vm = open(r, "g2")
+        vm.onJackpotToggle(false)
+        assertTrue(vm.save())
+        assertNull(r.group("g2")!!.jackpot)
+    }
+
+    @Test
+    fun theAdminDeletesASettledGroup() = runTest {
+        val id = repo.createGroup("Padel", "", null, listOf("mads"))
+        val vm = open(id)
+        assertTrue(vm.uiState.value.canDelete)
+        assertNull(vm.uiState.value.deleteBlocked)
+
+        assertTrue(vm.delete())
+        assertNull(repo.group(id))
+    }
+
+    @Test
+    fun aGroupWhereSomeoneOwes_cantBeDeleted_andSaysWhy() = runTest {
+        val vm = open("g2")
+        assertTrue(vm.uiState.value.isAdmin)
+        assertFalse(vm.uiState.value.canDelete)
+        assertEquals(
+            "Everyone must be settled up before the group can be deleted.",
+            vm.uiState.value.deleteBlocked
+        )
+        assertFalse(vm.delete())
+        assertNotNull(repo.group("g2"))
+    }
+
+    @Test
+    fun onlyTheAdmin_canDeleteTheGroup() = runTest {
+        val vm = open("g1")
+        assertFalse(vm.uiState.value.isAdmin)
+        assertFalse(vm.uiState.value.canDelete)
     }
 }

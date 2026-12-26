@@ -121,4 +121,32 @@ class CreateGroupViewModelTest {
         assertFalse(vm.uiState.value.nameTooLong)
         assertNotNull(vm.create())
     }
+
+    @Test
+    fun aJackpotCanBeTurnedOnWhenCreating_andTheGroupStartsWithIt() = runTest {
+        vm.onNameChange("Padel")
+        vm.toggleFriend(vm.uiState.value.known.first())
+        vm.onJackpotToggle(true)
+        assertEquals("starts with a max to change", "500", vm.uiState.value.jackpot)
+
+        vm.onJackpotChange("")
+        assertEquals("Enter the max for the pot", vm.uiState.value.jackpotProblem)
+        assertFalse(vm.uiState.value.canCreate)
+        vm.onJackpotChange("250")
+        assertTrue(vm.uiState.value.canCreate)
+
+        val id = vm.create()!!
+        assertEquals(250.0, repo.group(id)!!.jackpot!!.max, 1e-9)
+    }
+
+    @Test
+    fun withTheSwitchOff_theNewGroupHasNoJackpot() = runTest {
+        vm.onNameChange("Padel")
+        vm.toggleFriend(vm.uiState.value.known.first())
+        vm.onJackpotToggle(true)
+        vm.onJackpotToggle(false)
+
+        val id = vm.create()!!
+        assertNull(repo.group(id)!!.jackpot)
+    }
 }

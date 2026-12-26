@@ -17,23 +17,31 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 
 /**
- * Which notifications the user wants (FR-01-C): exactly these four types. Kept on the phone: it
+ * Which notifications the user wants (FR-01-C): exactly these five types. Kept on the phone: it
  * is a setting of this device.
  */
 data class NotificationSettings(
     val newExpense: Boolean = true,
     val expenseChanged: Boolean = true,
     val reminders: Boolean = true,
-    val wheel: Boolean = true
+    val wheel: Boolean = true,
+    /** FR-05-A: the admin renamed the group, changed its description, members or jackpot. */
+    val groupChanges: Boolean = true
 ) {
     fun allows(event: GroupEvent): Boolean = when (event) {
         is GroupEvent.NewExpense -> newExpense
         is GroupEvent.ExpenseChanged -> expenseChanged
         is GroupEvent.Reminder -> reminders
-        is GroupEvent.WheelResult, is GroupEvent.SpinRequested, is GroupEvent.SpinFellBack -> wheel
-        // FR-05 always tells me when I join or leave a group; there is no switch for it.
+        is GroupEvent.WheelResult,
+        is GroupEvent.SpinRequested,
+        is GroupEvent.SpinFellBack,
+        is GroupEvent.JackpotWon -> wheel
+        is GroupEvent.GroupChanged -> groupChanges
+        // FR-05 always tells me when I join or leave a group; there is no switch for it. A
+        // deleted group is me leaving it.
         is GroupEvent.AddedToGroup,
-        is GroupEvent.RemovedFromGroup -> true
+        is GroupEvent.RemovedFromGroup,
+        is GroupEvent.GroupDeleted -> true
     }
 }
 
@@ -69,6 +77,7 @@ class DataStoreNotificationSettings(private val dataStore: DataStore<Preferences
             prefs[EXPENSE_CHANGED] = next.expenseChanged
             prefs[REMINDERS] = next.reminders
             prefs[WHEEL] = next.wheel
+            prefs[GROUP_CHANGES] = next.groupChanges
         }
     }
 
@@ -76,7 +85,8 @@ class DataStoreNotificationSettings(private val dataStore: DataStore<Preferences
         newExpense = prefs[NEW_EXPENSE] ?: true,
         expenseChanged = prefs[EXPENSE_CHANGED] ?: true,
         reminders = prefs[REMINDERS] ?: true,
-        wheel = prefs[WHEEL] ?: true
+        wheel = prefs[WHEEL] ?: true,
+        groupChanges = prefs[GROUP_CHANGES] ?: true
     )
 
     private companion object {
@@ -85,5 +95,6 @@ class DataStoreNotificationSettings(private val dataStore: DataStore<Preferences
         val EXPENSE_CHANGED = booleanPreferencesKey("notify_expense_changed")
         val REMINDERS = booleanPreferencesKey("notify_reminders")
         val WHEEL = booleanPreferencesKey("notify_wheel")
+        val GROUP_CHANGES = booleanPreferencesKey("notify_group_changes")
     }
 }

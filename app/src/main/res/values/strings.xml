@@ -43,6 +43,7 @@
     <string name="notify_expense_changed">An expense I\'m on is changed or deleted</string>
     <string name="notify_reminders">Reminders to pay</string>
     <string name="notify_wheel">Who the wheel picked</string>
+    <string name="notify_group_changes">Changes to my groups</string>
     <string name="notify_always">You are always told when you are added to or removed from a group.</string>
     <string name="edit_group">Edit group</string>
     <string name="group_info">Group info</string>
@@ -184,4 +185,11 @@
     <string name="message">Message</string>
     <string name="send">Send</string>
     <string name="chat_empty">No messages or expenses yet. Say hi, or add an expense.</string>
+    <string name="jackpot">Jackpot</string>
+    <string name="jackpot_create_sub">Each paid share adds 10% to a pot. When it\'s full, the wheel picks a winner.</string>
+    <string name="delete_group">Delete group</string>
+    <string name="delete_group_title">Delete this group?</string>
+    <string name="delete_group_text">It disappears for everyone in it. Everyone is settled up, so nobody owes anything.</string>
+    <string name="jackpot_max">Max for the pot (kr)</string>
+    <string name="jackpot_ready">I\'m ready</string>
 </resources>

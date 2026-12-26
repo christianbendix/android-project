@@ -5,6 +5,7 @@ import com.example.splendit.data.InMemoryGroupRepository
 import com.example.splendit.data.InMemorySeenSpins
 import com.example.splendit.data.SeedData
 import com.example.splendit.data.SeedData.ME
+import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SpinStatus
@@ -15,9 +16,11 @@ import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.Wheel
 import com.example.splendit.ui.group.GamePhase
 import com.example.splendit.ui.group.GroupViewModel
+import com.example.splendit.ui.group.JackpotUiState
 import com.example.splendit.ui.group.TransactionItem
 import com.example.splendit.ui.navigation.Routes
 import java.util.TimeZone
+import kotlin.random.Random
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -609,5 +612,105 @@ class GroupViewModelTest {
         val bill = repo.group("g2")!!.messages.last() as Message.Expense
         assertEquals("the day is kept apart from the created time", threeDaysAgo, bill.date)
         assertEquals(now, bill.timestamp)
+    }
+
+    // Jackpot (FR-07)
+
+    /** A draw that always lands on the first member (me, in the seed). */
+    private object FirstMember : Random() {
+        override fun nextBits(bitCount: Int) = 0
+    }
+
+    private fun withJackpot(groupId: String, jackpot: Jackpot): InMemoryGroupRepository =
+        InMemoryGroupRepository(
+            initial = SeedData.groups.map {
+                if (it.id ==
+                    groupId
+                ) {
+                    it.copy(jackpot = jackpot)
+                } else {
+                    it
+                }
+            },
+            random = FirstMember
+        )
+
+    private fun open(repo: InMemoryGroupRepository, groupId: String) =
+        GroupViewModel(repo, SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to groupId)))
+
+    private fun GroupViewModel.jackpot(): JackpotUiState = uiState.value.jackpot!!
+
+    @Test
+    fun noJackpot_noCard() = runTest {
+        assertNull(setUp("g1").second.uiState.value.jackpot)
+    }
+
+    @Test
+    fun theJackpotCard_showsHowFullItIs_andWhatIPutIn() = runTest {
+        val repo = withJackpot("g2", Jackpot(500.0, 120.0, mapOf(ME to 30.0, "ida" to 90.0)))
+        val card = open(repo, "g2").jackpot()
+
+        assertEquals("120 kr of 500 kr", card.amounts)
+        assertEquals(0.24f, card.progress, 1e-6f)
+        assertEquals("Each paid share adds 10% until it's full", card.line)
+        assertEquals("You put in 30 kr", card.mine)
+        assertFalse("not full", card.canReady)
+    }
+
+    @Test
+    fun payingMyShare_addsTenPercentToThePot() = runTest {
+        val repo = withJackpot("g1", Jackpot(500.0, 0.0))
+        val vm = open(repo, "g1")
+
+        vm.settleAll()
+
+        assertEquals("10% of the 210 kr I owed", "21 kr of 500 kr", vm.jackpot().amounts)
+        assertEquals("You put in 21 kr", vm.jackpot().mine)
+    }
+
+    @Test
+    fun whenFull_everyoneGetsReady_theDrawPlaysByItself_andTheWinIsABill() = runTest {
+        val repo = withJackpot("g2", Jackpot(30.0, 30.0, mapOf("oliver" to 30.0)))
+        val vm = open(repo, "g2")
+        val before = Ledger.balance(repo.group("g2")!!, ME)
+        assertTrue(vm.jackpot().canReady)
+        assertEquals("Full! The wheel spins when everyone is ready", vm.jackpot().line)
+
+        vm.readyForJackpot()
+        assertFalse(vm.jackpot().canReady)
+        assertEquals("Full · 1 of 4 ready · waiting for Oliver, Ida, Lucas", vm.jackpot().line)
+        repo.readyAs("g2", "oliver")
+        repo.readyAs("g2", "ida")
+        runCurrent()
+        assertNull("not until everyone is ready", vm.uiState.value.game)
+        repo.readyAs("g2", "lucas")
+        runCurrent()
+
+        val bill = repo.group("g2")!!.messages.filterIsInstance<Message.Expense>().last()
+        assertEquals(PayMethod.JACKPOT to ME, bill.method to bill.payer)
+        val playing = vm.uiState.value.game!!
+        assertEquals(PayMethod.JACKPOT to ME, playing.type to playing.winner)
+        assertEquals(
+            "everyone has the same chance",
+            listOf(1.0, 1.0, 1.0, 1.0),
+            playing.wheelWeights
+        )
+        assertEquals("You won the jackpot", playing.winnerLine)
+        assertEquals("only who put something in sends it", 1, playing.owes.size)
+        assertEquals("30 kr", playing.owes.single().amount)
+        assertEquals("0 kr of 30 kr", vm.jackpot().amounts)
+        assertTrue("a new pot, not ready again", !vm.jackpot().canReady)
+
+        val card = vm.uiState.value.transactions.filterIsInstance<TransactionItem.Bill>()
+            .single { it.id == bill.id }
+        assertEquals("JACKPOT" to "You won the jackpot", card.method to card.payerLine)
+        assertTrue(card.canWatch)
+        assertFalse(card.canEdit)
+        assertEquals(
+            "Oliver owes me what he put in",
+            30.0,
+            Ledger.balance(repo.group("g2")!!, ME) - before,
+            1e-9
+        )
     }
 }

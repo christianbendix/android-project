@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 data class ProfileEditor(val name: String, val phone: String, @StringRes val error: Int? = null)
 
 /** FR-01-C: the four notification types the user can switch off. */
-enum class NotificationKind { NEW_EXPENSE, EXPENSE_CHANGED, REMINDERS, WHEEL }
+enum class NotificationKind { NEW_EXPENSE, EXPENSE_CHANGED, REMINDERS, WHEEL, GROUP_CHANGES }
 
 data class ProfileUiState(
     val name: String,
@@ -132,6 +132,7 @@ class ProfileViewModel(
                     NotificationKind.EXPENSE_CHANGED -> it.copy(expenseChanged = on)
                     NotificationKind.REMINDERS -> it.copy(reminders = on)
                     NotificationKind.WHEEL -> it.copy(wheel = on)
+                    NotificationKind.GROUP_CHANGES -> it.copy(groupChanges = on)
                 }
             }
         }

@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -57,9 +56,11 @@ class GroupEditingTest {
         compose.onNodeWithTag(GROUP_INFO).performClick()
         waitFor("Group info")
 
-        compose.onNodeWithText("Only Mads Holm, the admin, can change the group.")
-            .performScrollTo()
-            .assertIsDisplayed()
+        // Below the members: on a small screen that row isn't laid out until the list scrolls.
+        val onlyAdmin = "Only Mads Holm, the admin, can change the group."
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst()
+            .performScrollToNode(hasText(onlyAdmin))
+        compose.onNodeWithText(onlyAdmin).assertIsDisplayed()
         compose.onNodeWithText("Save").assertDoesNotExist()
     }
 

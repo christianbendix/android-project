@@ -62,6 +62,8 @@ recreated) with all their expenses, payments and messages.
 | 7 | Emulator 1 | **Expense** → *Firewood*, 300, everyone in, **Spin the wheel** → **Ask everyone to spin**. | A *Spin request* card: "Waiting for Sofie and Mads". No wheel yet, and nobody's balance changes. Emulators 2 and 3 are notified "*‹you› wants to spin for Firewood (300 kr). Are you in?*" |
 | 8 | Emulators 2, 3 | Open *Friday dinner* → **I'm in** on the card. | "You said yes". When the second yes arrives the server draws, once: the wheel plays by itself on every phone and lands on the same person. Everyone is notified "*‹name› pays for Firewood (300 kr): the wheel decided*". The bill has **Watch the spin** to see it again; there is no re-spin. |
 | 8b (optional) | Emulator 1, then 2 | Ask to spin again (*Taxi*, 120); on emulator 2 tap **No, split it**. | It becomes a normal split paid by ‹you› at once, with "Sofie said no to the spin, so it's split as usual". Emulators 1 and 3 are notified. A spin nobody fully agrees to within 24 hours does the same. |
+| 8c (optional) | Emulator 1, then all | Tap the group's name (group info) → switch **Jackpot** on (or switch it on when creating the group) → *Max for the pot (kr)* 20 → **Save**. Only the admin has the switch. Then pay or settle a few shares. | A *Jackpot* card under the balance fills by 10% of every paid share ("You put in …"). When it is full everyone taps **I'm ready**; after the last one the server draws a winner, the wheel plays on every phone, everyone is notified "*‹name› won the 20 kr jackpot*", and the win is a bill each member pays back what they put in. A new pot starts at 0. |
+| 8d (optional) | Emulator 1 | Once everyone in a group is settled up: group info → **Delete group** → **Delete**. (In a group where someone still owes, the button is greyed out and says why.) | The group disappears from Home on every phone; emulators 2 and 3 are notified "*‹you› deleted the group*". |
 | 9 (optional) | Emulator 2 | **Profile** → tap the round photo → pick an image (drag one onto the emulator first if its gallery is empty). | It shows at once (Pending until uploaded). Emulators 1 and 3 see it on Sofie in *Friday dinner*: group info, balances, the bill she pays. |
 
 ### If something goes wrong
@@ -84,5 +86,7 @@ recreated) with all their expenses, payments and messages.
   the bottom. Type in the field at the bottom to write to the group.
 - The wheel draw happens on the server (`spins.pb.js`), once everyone on the bill has agreed,
   with a cryptographically secure random number weighted by the shares. It is stored, so every
-  phone plays the same result. The wheel is the only game: the jackpot and high card were
-  dropped.
+  phone plays the same result.
+- The jackpot is kept and drawn on the server (`jackpot.pb.js`) too, with an equal chance for
+  every member. Ratings and covering a friend's share (FR-07-B to D, Shoulds) are not built,
+  and high card was dropped.

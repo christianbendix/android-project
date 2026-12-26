@@ -460,7 +460,7 @@ private fun SplitRowItem(row: SplitRow, unit: String, viewModel: GroupViewModel)
 private fun Methods(selected: PayMethod, onSelect: (PayMethod) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Label(stringResource(R.string.who_pays))
-        PayMethod.entries.forEach { method ->
+        PayMethod.choices.forEach { method ->
             val on = method == selected
             Row(
                 Modifier
@@ -485,7 +485,7 @@ private fun Methods(selected: PayMethod, onSelect: (PayMethod) -> Unit) {
                     contentAlignment = Alignment.Center
                 ) {
                     val icon = when (method) {
-                        PayMethod.WHEEL -> R.drawable.ic_wheel
+                        PayMethod.WHEEL, PayMethod.JACKPOT -> R.drawable.ic_wheel
                         PayMethod.EVEN -> R.drawable.ic_even
                     }
                     SwIcon(icon, size = 19.dp, tint = Sw.colors.accent300)

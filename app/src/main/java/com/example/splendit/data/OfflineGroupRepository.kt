@@ -9,12 +9,14 @@ import com.example.splendit.data.local.OutboxEntry
 import com.example.splendit.data.local.OutboxStatus
 import com.example.splendit.data.model.AppSettings
 import com.example.splendit.data.model.Group
+import com.example.splendit.data.model.Jackpot
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.Profile
 import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.data.model.SyncStatus
+import com.example.splendit.data.model.jackpotSpin
 import com.example.splendit.data.remote.EXPENSES
 import com.example.splendit.data.remote.ExpenseChangeRecord
 import com.example.splendit.data.remote.ExpenseRecord
@@ -22,6 +24,7 @@ import com.example.splendit.data.remote.GROUPS
 import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
 import com.example.splendit.data.remote.GroupRemote
+import com.example.splendit.data.remote.JackpotReadyRecord
 import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
@@ -40,6 +43,7 @@ import com.example.splendit.data.sync.FixedConnectivity
 import com.example.splendit.data.sync.SyncScheduler
 import com.example.splendit.domain.ChatText
 import com.example.splendit.domain.ExpenseDate
+import com.example.splendit.domain.JackpotRules
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.ReminderLimit
 import com.example.splendit.domain.formatMoney
@@ -253,21 +257,37 @@ class OfflineGroupRepository(
     }
 
     private suspend fun reload(owner: String) {
+        // My writes still queued before the fetch: one sent while it runs isn't in the snapshot.
+        val queued = outbox.observe(owner).first()
         val snapshot = remote.fetchAll()
         val before = cache.keys(owner).toSet()
         // From the database, not [state]: that may not have caught up with the last reload.
         val spinsBefore = cachedSpins(owner)
         val loadedBefore = cache.lastSyncedAt(owner).first() != null
+        // A group deleted while we were away isn't in the snapshot; its name is still news. From
+        // the database: at start-up [state] may not have it yet.
+        val namesBefore = cache.records(owner).first()
+            .filter { it.key.startsWith("$GROUPS/") }
+            .mapNotNull { RecordJson.stored(it.json) as? GroupRecord }
+            .associate { it.id to it.name }
         cache.replaceAll(
             owner,
             snapshot.records.map { CachedRecord(owner, it.key, RecordJson.stored(it)) },
             snapshot.users.map { it.cached(owner) },
             clock()
         )
+        // A write confirmed meanwhile was dropped from the cache by replaceAll, and left the
+        // outbox: put it back, or it vanishes until the next reload (if its echo is missed).
+        val stillQueued = outbox.observe(owner).first().map { it.id }.toSet()
+        val loaded = snapshot.records.map { it.key }.toSet()
+        queued.filter { it.id !in stillQueued }
+            .mapNotNull { entry -> RecordJson.stored(entry.json)?.let { it.key to entry.json } }
+            .filter { (key, _) -> key !in loaded }
+            .forEach { (key, json) -> cache.upsertRecord(CachedRecord(owner, key, json)) }
         mutate { s -> s.copy(users = s.users + snapshot.users.associateBy { it.id }) }
         // Changes made while we were disconnected (or closed) still deserve a notification.
         if (loadedBefore) {
-            val names = snapshot.groups.associate { it.id to it.name }
+            val names = namesBefore + snapshot.groups.associate { it.id to it.name }
             val spins = snapshot.spins.map { it.id }.toSet()
             snapshot.records.filter { it.key !in before }.forEach { announce(it, names, spins) }
             snapshot.spins.forEach { announceSpinOutcome(spinsBefore[it.id], it, names) }
@@ -307,8 +327,11 @@ class OfflineGroupRepository(
         // Removed from a group: the server no longer sends it, so drop it now, not at the
         // next reload.
         if (record is GroupChangeRecord &&
-            record.kind == GroupChangeRecord.KIND_REMOVE &&
-            record.member == owner
+            (
+                record.kind == GroupChangeRecord.KIND_REMOVE &&
+                    record.member == owner ||
+                    record.kind == GroupChangeRecord.KIND_DELETE
+                )
         ) {
             cache.deleteRecord(owner, "$GROUPS/${record.group}")
         }
@@ -329,6 +352,7 @@ class OfflineGroupRepository(
         is ProfilePhotoRecord -> emptySet()
         is SpinRecord -> record.participants.toSet() + record.creator
         is SpinResponseRecord -> setOf(record.user)
+        is JackpotReadyRecord -> setOf(record.user)
     }
 
     /**
@@ -341,6 +365,10 @@ class OfflineGroupRepository(
         spins: Set<String> = emptySet()
     ) {
         val me = me
+        if (record is ExpenseRecord && record.method == ExpenseRecord.METHOD_JACKPOT) {
+            announceJackpot(record, names)
+            return
+        }
         val author = when (record) {
             is GroupRecord -> record.admin
             is ExpenseRecord -> record.creator
@@ -353,6 +381,7 @@ class OfflineGroupRepository(
             is ProfilePhotoRecord -> record.user
             is SpinRecord -> record.creator
             is SpinResponseRecord -> record.user
+            is JackpotReadyRecord -> record.user
         }
         if (author == me) return
         val groupId = groupOf(record) ?: return
@@ -411,8 +440,11 @@ class OfflineGroupRepository(
                 record.kind == GroupChangeRecord.KIND_REMOVE && record.member == me ->
                     GroupEvent.RemovedFromGroup(groupId, groupName, person(author).shortName)
 
-                // Other edits are not news (FR-05): they show in the group and on Activity.
-                else -> null
+                record.kind == GroupChangeRecord.KIND_DELETE ->
+                    GroupEvent.GroupDeleted(groupId, groupName, person(author).shortName)
+
+                // FR-05-A: any other change to the group, in the words of its note.
+                else -> GroupEvent.GroupChanged(groupId, groupName, changeText(record, me))
             }
 
             is ReminderRecord -> if (record.to == me) {
@@ -442,6 +474,9 @@ class OfflineGroupRepository(
 
             // An answer is not news; what it leads to is.
             is SpinResponseRecord -> null
+
+            // Nor is someone getting ready; the draw is.
+            is JackpotReadyRecord -> null
 
             is ProfileChangeRecord, is ProfilePhotoRecord -> null
         }
@@ -486,6 +521,21 @@ class OfflineGroupRepository(
         event?.let(_events::tryEmit)
     }
 
+    /**
+     * FR-07-E: the server drew the jackpot ([bill] is the win). News for everyone on it, the
+     * winner too, though the server made the bill in the winner's name.
+     */
+    private fun announceJackpot(bill: ExpenseRecord, names: Map<String, String>) {
+        val me = me
+        mutate { s -> s.copy(unread = s.unread + (bill.group to (s.unread[bill.group] ?: 0) + 1)) }
+        if (me !in bill.participants) return
+        val groupName = names[bill.group] ?: group(bill.group)?.name ?: return
+        val winner = if (bill.payer == me) "You" else person(bill.payer).shortName
+        _events.tryEmit(
+            GroupEvent.JackpotWon(bill.group, groupName, winner, format(bill.amountOre / 100.0))
+        )
+    }
+
     /** The group a record belongs to; null for a profile change, which belongs to none. */
     private fun groupOf(record: RemoteRecord): String? = when (record) {
         is GroupRecord -> record.id
@@ -497,6 +547,7 @@ class OfflineGroupRepository(
         is ReminderRecord -> record.group
         is SpinRecord -> record.group
         is SpinResponseRecord -> record.group
+        is JackpotReadyRecord -> record.group
         is ProfileChangeRecord, is ProfilePhotoRecord -> null
     }
 
@@ -518,6 +569,12 @@ class OfflineGroupRepository(
             }
             GroupChangeRecord.KIND_ADD -> "$by added $member"
             GroupChangeRecord.KIND_REMOVE -> "$by removed $member"
+            GroupChangeRecord.KIND_JACKPOT -> if (c.amountOre == 0L) {
+                "$by turned off the jackpot"
+            } else {
+                "$by set the jackpot to ${format(c.amountOre / 100.0)}"
+            }
+            GroupChangeRecord.KIND_DELETE -> "$by deleted the group"
             else -> "$by changed the group"
         }
     }
@@ -565,7 +622,8 @@ class OfflineGroupRepository(
         name: String,
         description: String,
         photoUri: String?,
-        memberIds: List<String>
+        memberIds: List<String>,
+        jackpotMax: Double
     ): String {
         // Group photos aren't on the server yet, so they are not shared.
         val me = me
@@ -578,6 +636,19 @@ class OfflineGroupRepository(
             created = clock()
         )
         write(record, record.name)
+        // FR-07: the jackpot as the group's first edit, queued behind the group itself.
+        val maxOre = (jackpotMax * 100).roundToLong()
+        if (maxOre > 0 && JackpotRules.problem(maxOre, 0) == null) {
+            val change = GroupChangeRecord(
+                id = RecordJson.newId(),
+                group = record.id,
+                by = me,
+                kind = GroupChangeRecord.KIND_JACKPOT,
+                created = clock(),
+                amountOre = maxOre
+            )
+            write(change, "${record.name} · ${changeText(change, me)}")
+        }
         return record.id
     }
 
@@ -737,6 +808,50 @@ class OfflineGroupRepository(
             created = clock()
         )
         write(record, "${if (accept) "Yes" else "No"} to spinning for “${spin.title}”")
+    }
+
+    override fun setJackpot(groupId: String, max: Double) {
+        val me = me
+        val g = group(groupId) ?: return
+        // Only the admin, and not below what the pot holds; the server checks the same.
+        if (g.createdBy != me) return
+        val maxOre = (max * 100).roundToLong()
+        val j = g.jackpot
+        if (maxOre == ((j?.max ?: 0.0) * 100).roundToLong()) return
+        if (JackpotRules.problem(maxOre, ((j?.pot ?: 0.0) * 100).roundToLong()) != null) return
+        val record = GroupChangeRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            by = me,
+            kind = GroupChangeRecord.KIND_JACKPOT,
+            created = clock(),
+            amountOre = maxOre
+        )
+        write(record, "${g.name} · ${changeText(record, me)}")
+    }
+
+    override fun deleteGroup(groupId: String) {
+        val me = me
+        val g = group(groupId) ?: return
+        // Only the admin, once everyone is settled up; the server checks the same.
+        if (g.createdBy != me || g.deleting != null || Ledger.deleteProblem(g) != null) return
+        val record = GroupChangeRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            by = me,
+            kind = GroupChangeRecord.KIND_DELETE,
+            created = clock()
+        )
+        write(record, "${g.name} · ${changeText(record, me)}")
+    }
+
+    override fun readyForJackpot(groupId: String) {
+        val me = me
+        val g = group(groupId) ?: return
+        val j = g.jackpot?.takeIf { it.full } ?: return
+        if (me !in g.members || me in j.ready) return
+        val record = JackpotReadyRecord(RecordJson.newId(), groupId, me, j.round, clock())
+        write(record, "Ready for the ${g.name} jackpot")
     }
 
     /** My expense in [groupId] that I may still change, as the screen shows it now. */
@@ -991,15 +1106,28 @@ class OfflineGroupRepository(
             )
         }
         val spins = all.filterIsInstance<SpinRecord>().associateBy { it.id }
+        // FR-07-E: who is ready for each group's pot. A refused "ready" doesn't count.
+        val readyByGroup = all.filterIsInstance<JackpotReadyRecord>()
+            .filter { statusOf(it) != SyncStatus.FAILED }
+            .groupBy { it.group }
+        val myReady = queued.map { it.first }.filterIsInstance<JackpotReadyRecord>()
+            .filter { it.user == me }
+            .groupBy { it.group }
 
         val users = profiled(s)
         fun name(id: String) = users[id]?.name?.trim().orEmpty().ifEmpty { "Someone" }
         fun who(id: String) = if (id == me) "You" else name(id).substringBefore(' ')
 
+        // A delete the server has is gone; mine while it's on its way is hidden from Home only,
+        // so its status still shows. A refused one leaves the group as it was.
+        val deletes = all.filterIsInstance<GroupChangeRecord>()
+            .filter { it.kind == GroupChangeRecord.KIND_DELETE }
+            .groupBy({ it.group }, { statusOf(it) })
         val groups = all.filterIsInstance<GroupRecord>()
             .map { pendingEdits[it.id].orEmpty().fold(it, ::edited) }
             // A copy that no longer lists me (I was just removed) is not mine to show.
             .filter { me in it.members }
+            .filter { SyncStatus.SYNCED !in deletes[it.id].orEmpty() }
         return groups.map { g ->
             // Oldest first: the group screen reads it as a chat.
             val timeline = items[g.id].orEmpty()
@@ -1020,7 +1148,10 @@ class OfflineGroupRepository(
                                     paymentsByExpense[r.id].orEmpty(),
                                     statusOf(r)
                                 )
-                                add(bill.copy(spin = spins[r.id]?.let(::spinOf)))
+                                val drawn = spins[r.id]?.let(::spinOf)
+                                    ?: bill.takeIf { it.method == PayMethod.JACKPOT }
+                                        ?.let(::jackpotSpin)
+                                add(bill.copy(spin = drawn))
                             }
 
                         // Once decided, the server's bill (same id) carries it instead.
@@ -1070,7 +1201,8 @@ class OfflineGroupRepository(
                         is GroupRecord,
                         is ProfileChangeRecord,
                         is ProfilePhotoRecord,
-                        is SpinResponseRecord -> Unit
+                        is SpinResponseRecord,
+                        is JackpotReadyRecord -> Unit
                     }
                 }
             }
@@ -1080,6 +1212,22 @@ class OfflineGroupRepository(
                 .groupBy { it.to }
                 .mapValues { (_, list) -> list.maxOf { it.created } }
             val updated = maxOf(g.created, timeline.lastOrNull()?.created ?: 0)
+            val jackpot = g.takeIf { it.jackpotMaxOre > 0 }?.let {
+                val mine = myReady[g.id].orEmpty().lastOrNull { it.round == g.jackpotRound }
+                Jackpot(
+                    max = g.jackpotMaxOre / 100.0,
+                    pot = g.jackpotPotOre / 100.0,
+                    contributions = g.jackpotShares.mapValues { (_, ore) -> ore / 100.0 },
+                    round = g.jackpotRound,
+                    ready = readyByGroup[g.id].orEmpty()
+                        .filter { it.round == g.jackpotRound }
+                        .map { it.user }
+                        .toSet(),
+                    myReadySync = mine?.let { statusOf(it) },
+                    myReadyId = mine?.id,
+                    myReadyAt = mine?.created
+                )
+            }
             Group(
                 id = g.id,
                 name = g.name,
@@ -1092,7 +1240,9 @@ class OfflineGroupRepository(
                 unread = s.unread[g.id] ?: 0,
                 messages = messages,
                 sync = statusOf(g),
-                reminded = reminded
+                reminded = reminded,
+                jackpot = jackpot,
+                deleting = SyncStatus.PENDING.takeIf { it in deletes[g.id].orEmpty() }
             )
         }.sortedByDescending { it.updated }
     }
@@ -1129,6 +1279,7 @@ class OfflineGroupRepository(
             GroupChangeRecord.KIND_ADD ->
                 group.copy(members = (group.members + change.member).distinct())
             GroupChangeRecord.KIND_REMOVE -> group.copy(members = group.members - change.member)
+            GroupChangeRecord.KIND_JACKPOT -> group.copy(jackpotMaxOre = change.amountOre)
             else -> group
         }
 

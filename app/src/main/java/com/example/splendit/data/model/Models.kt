@@ -13,7 +13,15 @@ data class Person(
 /** How the payer of a bill is chosen. */
 enum class PayMethod(val label: String, val description: String) {
     WHEEL("Spin the wheel", "If everyone agrees, the wheel picks one person to pay it all"),
-    EVEN("Already paid — split it", "Pick who paid; the others send them their share")
+    EVEN("Already paid — split it", "Pick who paid; the others send them their share"),
+
+    /** FR-07: the jackpot draw's bill. Only the server makes one; it is never picked. */
+    JACKPOT("Jackpot", "The winner gets the pot; each member sends what they put in");
+
+    companion object {
+        /** What the expense form offers. */
+        val choices: List<PayMethod> = listOf(WHEEL, EVEN)
+    }
 }
 
 enum class SplitMode { EQUAL, PERCENT, AMOUNT }
@@ -138,10 +146,49 @@ sealed interface Message {
             get() = paid.none { it != payer && (shares?.get(it) ?: 1.0) > 1e-9 }
 
         /** FR-05: its creator can edit or delete a split expense nobody has paid yet. */
+        // Only a split: a spin's result and a jackpot win can't be changed.
         fun editableBy(me: String): Boolean =
             from == me && method == PayMethod.EVEN && unpaid && sync != SyncStatus.FAILED
     }
 }
+
+/**
+ * FR-07: a group's jackpot, as the server keeps it (pb_hooks/jackpot.pb.js). Each paid share adds
+ * 10% to [pot] until it reaches [max]; [contributions] is what each member put in. Once it is
+ * full and everyone in [ready] (for this [round]) is ready, the server draws the winner.
+ */
+data class Jackpot(
+    val max: Double,
+    val pot: Double,
+    val contributions: Map<String, Double> = emptyMap(),
+    val round: Int = 0,
+    val ready: Set<String> = emptySet(),
+    /** My "ready" the server doesn't have yet: its status and id (for Retry). */
+    val myReadySync: SyncStatus? = null,
+    val myReadyId: String? = null,
+    val myReadyAt: Long? = null
+) {
+    val full: Boolean get() = pot >= max - 0.005
+
+    fun contributionOf(personId: String): Double = contributions[personId] ?: 0.0
+}
+
+/**
+ * FR-07-E: the jackpot draw behind a jackpot bill, so the group screen can play it like a spin:
+ * everyone on the bill had the same chance, and its payer won.
+ */
+fun jackpotSpin(bill: Message.Expense): Message.Spin = Message.Spin(
+    id = bill.id,
+    from = bill.payer,
+    title = bill.title,
+    total = bill.total,
+    participants = bill.participants,
+    shares = null,
+    status = SpinStatus.DRAWN,
+    winner = bill.payer,
+    timestamp = bill.timestamp,
+    date = bill.date
+)
 
 data class Group(
     val id: String,
@@ -158,7 +205,14 @@ data class Group(
     val messages: List<Message>,
     val sync: SyncStatus = SyncStatus.SYNCED,
     /** When I last reminded each member to pay me, in epoch millis. */
-    val reminded: Map<String, Long> = emptyMap()
+    val reminded: Map<String, Long> = emptyMap(),
+    /** FR-07: null when the admin hasn't turned the jackpot on. */
+    val jackpot: Jackpot? = null,
+    /**
+     * Pending while my delete of the group hasn't reached the server: the group is hidden from
+     * Home, but the delete still shows its status in the group and on Activity.
+     */
+    val deleting: SyncStatus? = null
 )
 
 /**

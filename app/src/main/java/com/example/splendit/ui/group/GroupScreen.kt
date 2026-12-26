@@ -9,24 +9,29 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,6 +70,7 @@ import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.components.Tag
 import com.example.splendit.ui.theme.Sw
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GroupScreen(
     onBack: () -> Unit,
@@ -72,6 +78,16 @@ fun GroupScreen(
     viewModel: GroupViewModel = viewModel(factory = GroupViewModel.Factory)
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // The group went away while open (the admin deleted it, or I was removed): go back.
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(state.found) {
+        if (state.found) {
+            shown = true
+        } else if (shown) {
+            onBack()
+        }
+    }
 
     BackHandler(enabled = state.sheet != null) { viewModel.closeSheet() }
     BackHandler(enabled = state.game != null) { viewModel.closeGame() }
@@ -87,9 +103,17 @@ fun GroupScreen(
             state.offlineBanner?.let {
                 OfflineBanner(it, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp))
             }
-            // My balance stays on top while the chat scrolls under it.
-            Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
-                BalanceCard(state, viewModel::settleAll, viewModel::openBalances)
+            // My balance stays on top while the chat scrolls under it. While I type, the
+            // keyboard takes the room: on a small phone the cards would leave the chat none.
+            if (!WindowInsets.isImeVisible) {
+                Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
+                    BalanceCard(state, viewModel::settleAll, viewModel::openBalances)
+                }
+                state.jackpot?.let {
+                    Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)) {
+                        JackpotCard(it, viewModel::readyForJackpot, viewModel::retry)
+                    }
+                }
             }
             Transactions(
                 state,
@@ -214,6 +238,65 @@ private fun BalanceCard(state: GroupUiState, onSettle: () -> Unit, onOpen: () ->
 
 /** For UI tests. */
 const val BALANCE_CARD = "balance_card"
+
+/**
+ * FR-07: the jackpot, small enough to stay pinned: how full it is, what I put in, and "I'm
+ * ready" once it is full. My "ready" shows its status until the server has it.
+ */
+@Composable
+private fun JackpotCard(jackpot: JackpotUiState, onReady: () -> Unit, onRetry: (String) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, Sw.colors.accent600, RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .testTag(JACKPOT_CARD)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SwIcon(R.drawable.ic_wheel, size = 13.dp, tint = Sw.colors.accent300)
+            Text(
+                stringResource(R.string.jackpot),
+                style = MaterialTheme.typography.labelSmall,
+                color = Sw.colors.accent300,
+                modifier = Modifier.padding(start = 6.dp).weight(1f)
+            )
+            Text(jackpot.amounts, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+        LinearProgressIndicator(
+            progress = { jackpot.progress },
+            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
+            color = Sw.colors.accent300,
+            trackColor = Sw.colors.accent800
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(jackpot.line, fontSize = 12.sp, color = Sw.colors.neutral300)
+                jackpot.mine?.let { Text(it, fontSize = 12.sp, color = Sw.colors.neutral500) }
+            }
+            if (jackpot.canReady) {
+                PrimaryButton(
+                    stringResource(R.string.jackpot_ready),
+                    onReady,
+                    height = 36.dp,
+                    modifier = Modifier.width(110.dp).testTag(JACKPOT_READY)
+                )
+            }
+        }
+        jackpot.sync?.let { status ->
+            SyncChip(status, onRetry = { jackpot.retryId?.let(onRetry) })
+        }
+    }
+}
+
+/** For UI tests. */
+const val JACKPOT_CARD = "jackpot_card"
+const val JACKPOT_READY = "jackpot_ready"
 
 /** Everyone's balance and who owes whom, with Remind for those who owe me. */
 @Composable
