@@ -15,14 +15,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,6 +60,7 @@ import com.example.splendit.ui.components.FadeDivider
 import com.example.splendit.ui.components.OfflineBanner
 import com.example.splendit.ui.components.PrimaryButton
 import com.example.splendit.ui.components.SwIcon
+import com.example.splendit.ui.components.SwTextField
 import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.components.Tag
 import com.example.splendit.ui.theme.Sw
@@ -82,10 +87,12 @@ fun GroupScreen(
             state.offlineBanner?.let {
                 OfflineBanner(it, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp))
             }
+            // My balance stays on top while the chat scrolls under it.
+            Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
+                BalanceCard(state, viewModel::settleAll, viewModel::openBalances)
+            }
             Transactions(
                 state,
-                onSettle = viewModel::settleAll,
-                onOpenBalances = viewModel::openBalances,
                 onPay = viewModel::pay,
                 onEdit = viewModel::openEdit,
                 onRetry = viewModel::retry,
@@ -93,7 +100,12 @@ fun GroupScreen(
                 onWatchSpin = viewModel::watchSpin,
                 modifier = Modifier.weight(1f)
             )
-            AddExpenseBar(onExpense = viewModel::openSheet)
+            Composer(
+                text = state.chatText,
+                onTextChange = viewModel::onChatTextChange,
+                onSend = viewModel::sendText,
+                onExpense = viewModel::openSheet
+            )
         }
         state.balances?.let {
             BalancesSheet(it, onRemind = viewModel::remind, onClose = viewModel::closeBalances)
@@ -308,12 +320,13 @@ private fun BoxScope.BalancesSheet(
 /** For UI tests. */
 const val BALANCES_SHEET = "balances_sheet"
 
-/** Balance on top, my unsent edits and reminders, then the transactions, newest first. */
+/**
+ * The group as a chat: oldest at the top, newest at the bottom, like a text conversation. Mine
+ * on the right with its status under it, others' on the left, the group's history centred.
+ */
 @Composable
 private fun Transactions(
     state: GroupUiState,
-    onSettle: () -> Unit,
-    onOpenBalances: () -> Unit,
     onPay: (String) -> Unit,
     onEdit: (String) -> Unit,
     onRetry: (String) -> Unit,
@@ -321,75 +334,115 @@ private fun Transactions(
     onWatchSpin: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Laid out from the bottom: index 0 is the newest, so the chat opens at the bottom.
+    val items = state.transactions.asReversed()
     val listState = rememberLazyListState()
-    // When a transaction of mine lands on top (I just added it), bring it into view with its
-    // status, as the chat used to scroll to the newest message.
-    val newest = state.transactions.firstOrNull()
+    val newest = items.firstOrNull()
     var seenNewest by rememberSaveable { mutableStateOf(newest?.id) }
+    // Something new at the bottom (mine, or anyone's): bring it into view.
     LaunchedEffect(newest?.id) {
-        if (newest != null && newest.id != seenNewest && newest.sync != null) {
-            listState.animateScrollToItem(state.notes.size + 2)
-        }
+        if (newest != null && newest.id != seenNewest) listState.animateScrollToItem(0)
         seenNewest = newest?.id
+    }
+    if (items.isEmpty()) {
+        Box(modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text(
+                stringResource(R.string.chat_empty),
+                fontSize = 13.sp,
+                color = Sw.colors.neutral500,
+                textAlign = TextAlign.Center
+            )
+        }
+        return
     }
     LazyColumn(
         state = listState,
+        reverseLayout = true,
         modifier = modifier.fillMaxWidth().testTag(TRANSACTIONS),
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom)
     ) {
-        item(key = "balance") { BalanceCard(state, onSettle, onOpenBalances) }
-        items(state.notes, key = { "note-${it.id}" }) { note ->
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    note.text,
-                    fontSize = 12.5.sp,
-                    color = Sw.colors.neutral400,
-                    modifier = Modifier.weight(1f)
-                )
-                SyncChip(note.sync, onRetry = { onRetry(note.id) })
-            }
-        }
-        item(key = "heading") {
-            Text(
-                stringResource(R.string.transactions),
-                fontSize = 12.sp,
-                color = Sw.colors.neutral400,
-                modifier = Modifier.padding(start = 4.dp, top = 6.dp)
-            )
-        }
-        if (state.transactions.isEmpty()) {
-            item(key = "empty") {
-                Text(
-                    stringResource(R.string.no_transactions),
-                    fontSize = 13.sp,
-                    color = Sw.colors.neutral500,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-            }
-        }
-        items(state.transactions, key = { it.id }) { item ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                when (item) {
-                    is TransactionItem.Bill -> BillCard(item, onPay, onEdit, onWatchSpin)
-                    is TransactionItem.Settlement -> SettlementRow(item)
-                    is TransactionItem.SpinRequest -> SpinRequestCard(item, onAnswerSpin)
+        items(items, key = { it.id }) { item ->
+            val retryId = (item as? TransactionItem.SpinRequest)?.retryId ?: item.id
+            if (item is TransactionItem.Note) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        item.text,
+                        fontSize = 12.sp,
+                        color = Sw.colors.neutral500,
+                        textAlign = TextAlign.Center
+                    )
+                    item.sync?.let { SyncChip(it, onRetry = { onRetry(retryId) }) }
                 }
-                val retryId = (item as? TransactionItem.SpinRequest)?.retryId ?: item.id
+                return@items
+            }
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = if (item.mine) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                when (item) {
+                    is TransactionItem.Text -> Bubble(item)
+                    is TransactionItem.Bill -> Box(Modifier.fillMaxWidth(CARD_WIDTH)) {
+                        BillCard(item, onPay, onEdit, onWatchSpin)
+                    }
+                    is TransactionItem.Settlement -> Box(Modifier.fillMaxWidth(CARD_WIDTH)) {
+                        SettlementRow(item)
+                    }
+                    is TransactionItem.SpinRequest -> Box(Modifier.fillMaxWidth(CARD_WIDTH)) {
+                        SpinRequestCard(item, onAnswerSpin)
+                    }
+                    is TransactionItem.Note -> Unit
+                }
+                // Under the item, on its side: mine on the right.
                 item.sync?.let {
-                    SyncChip(it, onRetry = { onRetry(retryId) }, Modifier.padding(start = 6.dp))
+                    SyncChip(it, onRetry = {
+                        onRetry(retryId)
+                    }, Modifier.padding(horizontal = 6.dp))
                 }
             }
         }
     }
 }
 
+/** Cards take most of the width, leaving a gutter on the other side, as in a chat. */
+private const val CARD_WIDTH = 0.9f
+
+@Composable
+private fun Bubble(item: TransactionItem.Text) {
+    val surface = MaterialTheme.colorScheme.surface
+    Column(
+        horizontalAlignment = if (item.mine) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            listOfNotNull(item.sender, item.timeLabel).joinToString(" · "),
+            fontSize = 11.sp,
+            color = Sw.colors.neutral500,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        )
+        Text(
+            item.text,
+            fontSize = 14.sp,
+            color = if (item.mine) surface else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .shadow(if (item.mine) 0.dp else 1.dp, RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (item.mine) Sw.colors.accent400 else surface)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        )
+    }
+}
+
 /** For UI tests. */
 const val TRANSACTIONS = "transactions"
+const val CHAT_FIELD = "chat_field"
+const val SEND_MESSAGE = "send_message"
 const val EDIT_EXPENSE = "edit_expense"
 const val SPIN_YES = "spin_yes"
 const val SPIN_NO = "spin_no"
@@ -407,8 +460,8 @@ private fun SpinRequestCard(
             .clip(RoundedCornerShape(18.dp))
             .border(1.dp, Sw.colors.accent600, RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SwIcon(R.drawable.ic_wheel, size = 13.dp, tint = Sw.colors.accent300)
@@ -458,9 +511,9 @@ private fun SettlementRow(item: TransactionItem.Settlement) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Avatar(item.fromInitials, size = 30.dp, fontSize = 10.5.sp)
         Column(Modifier.weight(1f)) {
@@ -488,8 +541,8 @@ private fun BillCard(
                     listOf(Sw.colors.accent800, MaterialTheme.colorScheme.surface)
                 )
             )
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SwIcon(R.drawable.ic_receipt, size = 13.dp, tint = Sw.colors.accent300)
@@ -568,20 +621,61 @@ private fun BillCard(
     }
 }
 
+/** The message field (send inside it once there is text), and adding an expense. */
 @Composable
-private fun AddExpenseBar(onExpense: () -> Unit) {
-    Box(
+private fun Composer(
+    text: String,
+    onTextChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onExpense: () -> Unit
+) {
+    Row(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .imePadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        SwTextField(
+            value = text,
+            onValueChange = onTextChange,
+            placeholder = stringResource(R.string.message),
+            background = MaterialTheme.colorScheme.background,
+            shape = CircleShape,
+            height = 40.dp,
+            onDone = onSend,
+            modifier = Modifier.weight(1f).testTag(CHAT_FIELD),
+            trailing = if (text.isBlank()) {
+                null
+            } else {
+                {
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Sw.colors.accent400)
+                            .clickable(onClick = onSend)
+                            .testTag(SEND_MESSAGE),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SwIcon(
+                            R.drawable.ic_send,
+                            size = 15.dp,
+                            tint = MaterialTheme.colorScheme.surface,
+                            contentDescription = stringResource(R.string.send)
+                        )
+                    }
+                }
+            }
+        )
         AccentOutlineButton(
             stringResource(R.string.expense),
             onExpense,
             icon = R.drawable.ic_plus,
-            modifier = Modifier.fillMaxWidth().height(44.dp)
+            modifier = Modifier.height(40.dp)
         )
     }
 }

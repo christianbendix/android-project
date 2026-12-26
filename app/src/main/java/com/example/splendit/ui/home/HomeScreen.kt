@@ -103,6 +103,9 @@ fun HomeContent(
                 onSettleUp = { state.owingGroupId?.let(onOpenGroup) }
             )
         }
+        // Under the balance, as before. With one group, its bills are one tap away and Recent
+        // only repeats them.
+        if (state.groupCount > 1) item { RecentBills(state.recent, onOpenGroup) }
         item {
             Row(
                 Modifier.fillMaxWidth(),
@@ -162,8 +165,6 @@ fun HomeContent(
                 )
             }
         }
-        // With one group, its bills are one tap away and Recent only repeats them.
-        if (state.groupCount > 1) item { RecentBills(state.recent, onOpenGroup) }
     }
 }
 

@@ -10,6 +10,7 @@ import com.example.splendit.data.remote.ExpenseChangeRecord
 import com.example.splendit.data.remote.ExpenseRecord
 import com.example.splendit.data.remote.GroupChangeRecord
 import com.example.splendit.data.remote.GroupRecord
+import com.example.splendit.data.remote.MessageRecord
 import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
 import com.example.splendit.data.remote.ProfilePhotoRecord
@@ -1117,6 +1118,75 @@ class OfflineGroupRepositoryTest {
         repo.remind("g1", "u3")
         runCurrent()
         assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    // Chat
+
+    private fun OfflineGroupRepository.chat() = g1().messages.filterIsInstance<Message.Text>()
+
+    @Test
+    fun myMessage_showsAtOnceAsPending_offline_andIsSentOnceOnline() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.offline = true
+
+        repo.sendText("g1", "  Tent is packed  ")
+        repo.sendText("g1", "   ")
+        runCurrent()
+
+        val pending = repo.chat().single()
+        assertEquals("Tent is packed" to "u1", pending.text to pending.from)
+        assertEquals(SyncStatus.PENDING, pending.sync)
+        assertEquals("a blank one is not sent", 1, db.outboxEntries().size)
+
+        remote.offline = false
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val sent = remote.records.values.filterIsInstance<MessageRecord>().single()
+        assertEquals(
+            Triple(pending.id, "g1", "Tent is packed"),
+            Triple(sent.id, sent.group, sent.text)
+        )
+        assertEquals(SyncStatus.SYNCED, repo.chat().single().sync)
+        assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    @Test
+    fun aMessageTheServerRefuses_isShownAsFailed_andCanBeRetried() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.rejectWith = 400
+
+        repo.sendText("g1", "Hello")
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val failed = repo.chat().single()
+        assertEquals(SyncStatus.FAILED, failed.sync)
+        remote.rejectWith = null
+        repo.retry(failed.id)
+        runCurrent()
+        assertEquals(SyncStatus.SYNCED, repo.chat().single().sync)
+    }
+
+    @Test
+    fun othersMessages_showInOrder_countAsUnread_andAreReadOffline() = runTest {
+        remote.storeQuietly(trip)
+        remote.storeQuietly(expense("e1", by = "u2", created = 2_000))
+        val firstRun = Job()
+        val repo = signedIn(process = CoroutineScope(coroutineContext + firstRun))
+
+        remote.push(MessageRecord("m1", "g1", "u2", "I paid for the tent", created = 3_000))
+        runCurrent()
+
+        val last = repo.g1().messages.last() as Message.Text
+        assertEquals("u2" to "I paid for the tent", last.from to last.text)
+        assertEquals(1, repo.g1().unread)
+        assertTrue("not a notification", events.isEmpty())
+
+        remote.offline = true
+        firstRun.cancel()
+        val after = signedIn()
+        assertEquals("I paid for the tent", after.chat().single().text)
     }
 
     // Server-backed wheel (FR-07)

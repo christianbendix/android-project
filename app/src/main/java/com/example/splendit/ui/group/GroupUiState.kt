@@ -7,12 +7,35 @@ import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.domain.ExpenseDraft
 
 /**
- * One row of the group's transaction list (FR-04-B), already formatted for display. Newest
- * first. [sync] is set on my own writes (null: no status chip).
+ * One entry of the group's chat, already formatted for display: messages, bills, payments, spin
+ * requests and the group's history, oldest first, as they were posted. [mine] puts it on the
+ * right. [sync] is set on my own writes (null: no status chip).
  */
 sealed interface TransactionItem {
     val id: String
     val sync: SyncStatus?
+    val mine: Boolean get() = false
+
+    /** A chat message. [sender] is the first name, null for mine. */
+    data class Text(
+        override val id: String,
+        override val mine: Boolean,
+        val sender: String?,
+        val text: String,
+        /** "14:05", "3 Dec". */
+        val timeLabel: String,
+        override val sync: SyncStatus? = null
+    ) : TransactionItem
+
+    /**
+     * The group's history, centred: "You created the group", "Sofie renamed the group…", a
+     * reminder, an expense edit. Mine shows its status until the server has it.
+     */
+    data class Note(
+        override val id: String,
+        val text: String,
+        override val sync: SyncStatus? = null
+    ) : TransactionItem
 
     data class Bill(
         override val id: String,
@@ -39,7 +62,8 @@ sealed interface TransactionItem {
         /** FR-07: the server drew who pays; the wheel can be watched again. */
         val canWatch: Boolean = false,
         /** FR-07: why a spin became this split: "Sofie said no to the spin". */
-        val spinNote: String? = null
+        val spinNote: String? = null,
+        override val mine: Boolean = addedBy == null
     ) : TransactionItem
 
     /**
@@ -63,7 +87,8 @@ sealed interface TransactionItem {
         val myAnswer: String?,
         override val sync: SyncStatus? = null,
         /** What Retry sends again: the request, or my answer. */
-        val retryId: String = id
+        val retryId: String = id,
+        override val mine: Boolean = false
     ) : TransactionItem
 
     /** Someone paid their share: "Sofie paid Mads". */
@@ -73,15 +98,10 @@ sealed interface TransactionItem {
         val line: String,
         val amount: String,
         val dateLabel: String,
-        override val sync: SyncStatus? = null
+        override val sync: SyncStatus? = null,
+        override val mine: Boolean = false
     ) : TransactionItem
 }
-
-/**
- * A write of mine that isn't a transaction (a group edit or a reminder), shown above the list
- * only while it is Pending or Failed, so its status is never hidden.
- */
-data class PendingNote(val id: String, val text: String, val sync: SyncStatus)
 
 enum class BalanceTone { OWE, OWED, SETTLED }
 
@@ -197,8 +217,9 @@ data class GroupUiState(
     val balanceText: String = "",
     val balanceTone: BalanceTone = BalanceTone.SETTLED,
     val settleLabel: String? = null,
-    val notes: List<PendingNote> = emptyList(),
+    /** The chat, oldest first; the screen shows the newest at the bottom. */
     val transactions: List<TransactionItem> = emptyList(),
+    val chatText: String = "",
     val sheet: ExpenseSheetUiState? = null,
     val game: GameUiState? = null,
     val balances: BalancesUiState? = null

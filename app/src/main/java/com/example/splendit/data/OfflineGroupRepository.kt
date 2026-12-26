@@ -38,6 +38,7 @@ import com.example.splendit.data.sync.Backoff
 import com.example.splendit.data.sync.ConnectivityObserver
 import com.example.splendit.data.sync.FixedConnectivity
 import com.example.splendit.data.sync.SyncScheduler
+import com.example.splendit.domain.ChatText
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.ReminderLimit
@@ -353,7 +354,7 @@ class OfflineGroupRepository(
             is SpinRecord -> record.creator
             is SpinResponseRecord -> record.user
         }
-        if (author == me || record is MessageRecord) return
+        if (author == me) return
         val groupId = groupOf(record) ?: return
         mutate { s -> s.copy(unread = s.unread + (groupId to (s.unread[groupId] ?: 0) + 1)) }
         val groupName = names[groupId] ?: group(groupId)?.name ?: return
@@ -400,6 +401,7 @@ class OfflineGroupRepository(
             // Not news (FR-05): the payment shows in the group and on Activity.
             is PaymentRecord -> null
 
+            // Counted as unread; not a notification (FR-05 lists what is).
             is MessageRecord -> null
 
             is GroupChangeRecord -> when {
@@ -688,6 +690,12 @@ class OfflineGroupRepository(
             created = now
         )
         write(record, "${record.title} · ${format(total)}")
+    }
+
+    override fun sendText(groupId: String, text: String) {
+        val clean = ChatText.clean(text) ?: return
+        val record = MessageRecord(RecordJson.newId(), groupId, me, clean, clock())
+        write(record, "Message: ${clean.take(40)}")
     }
 
     override fun requestSpin(
@@ -993,9 +1001,8 @@ class OfflineGroupRepository(
             // A copy that no longer lists me (I was just removed) is not mine to show.
             .filter { me in it.members }
         return groups.map { g ->
-            // Chat was dropped from the spec: old messages neither show nor count as activity.
+            // Oldest first: the group screen reads it as a chat.
             val timeline = items[g.id].orEmpty()
-                .filter { it !is MessageRecord }
                 .sortedBy { it.created }
             val messages = buildList {
                 add(Message.System("${g.id}-created", "${who(g.admin)} created the group"))
@@ -1056,7 +1063,10 @@ class OfflineGroupRepository(
                             )
                         )
 
-                        is MessageRecord,
+                        is MessageRecord -> add(
+                            Message.Text(r.id, r.from, r.text, r.created, statusOf(r))
+                        )
+
                         is GroupRecord,
                         is ProfileChangeRecord,
                         is ProfilePhotoRecord,

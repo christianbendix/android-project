@@ -181,4 +181,7 @@
     <string name="spin_no">No, split it</string>
     <string name="watch_spin">Watch the spin</string>
     <string name="spin_request">SPIN REQUEST</string>
+    <string name="message">Message</string>
+    <string name="send">Send</string>
+    <string name="chat_empty">No messages or expenses yet. Say hi, or add an expense.</string>
 </resources>

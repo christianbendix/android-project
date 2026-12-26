@@ -80,8 +80,8 @@ recreated) with all their expenses, payments and messages.
 - A write that fails because of the network shows at once and is retried in the background
   until it goes through, without duplicates. It is kept in the outbox on the phone, so it
   survives the app being killed.
-- Chat was dropped from the spec: a group opens on your balance and its transactions,
-  newest first. Old chat messages stay on the server but are not shown.
+- A group opens as a chat: your balance on top, then messages, bills and payments, newest at
+  the bottom. Type in the field at the bottom to write to the group.
 - The wheel draw happens on the server (`spins.pb.js`), once everyone on the bill has agreed,
   with a cryptographically secure random number weighted by the shares. It is stored, so every
   phone plays the same result. The wheel is the only game: the jackpot and high card were

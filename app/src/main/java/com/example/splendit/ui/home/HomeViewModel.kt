@@ -211,6 +211,7 @@ class HomeViewModel(private val repository: GroupRepository, authRepository: Aut
             is Message.Change -> m.text
             is Message.Reminder -> "${who(m.from)} sent a reminder"
             is Message.Spin -> "${who(m.from)} wants to spin for ${m.title}"
+            is Message.Text -> "${who(m.from)}: ${m.text}"
             is Message.System -> m.text
             null -> ""
         }
