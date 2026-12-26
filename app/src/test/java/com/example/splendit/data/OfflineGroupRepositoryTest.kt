@@ -16,6 +16,7 @@ import com.example.splendit.data.remote.UserRecord
 import com.example.splendit.data.sync.Backoff
 import com.example.splendit.data.sync.FixedConnectivity
 import com.example.splendit.data.sync.OutboxSyncer
+import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,6 +33,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+/** 2026-12-26, as an expense date is stored. */
+private const val DAY = 1_798_243_200_000L
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineGroupRepositoryTest {
@@ -164,7 +168,7 @@ class OfflineGroupRepositoryTest {
     fun myOwnWrites_areNotNotifiedWhenTheServerEchoesThem() = runTest {
         val repo = signedIn()
         val id = repo.createGroup("Padel", "", null, listOf("u2"))
-        repo.postExpense("g1", "x", 1.0, "u1", PayMethod.EVEN, listOf("u1", "u2"), null)
+        repo.postExpense("g1", "x", 1.0, "u1", PayMethod.EVEN, listOf("u1", "u2"), null, date = DAY)
         runCurrent()
 
         assertTrue(id in remote.records)
@@ -247,7 +251,8 @@ class OfflineGroupRepositoryTest {
             "u1",
             PayMethod.EVEN,
             listOf("u1", "u2", "u3"),
-            mapOf("u1" to 1.0 / 3, "u2" to 1.0 / 3, "u3" to 1.0 / 3)
+            mapOf("u1" to 1.0 / 3, "u2" to 1.0 / 3, "u3" to 1.0 / 3),
+            date = DAY
         )
         runCurrent()
 
@@ -295,7 +300,16 @@ class OfflineGroupRepositoryTest {
         val repo = signedIn()
         remote.offline = true
 
-        repo.postExpense("g1", "Pizza", 300.0, "u1", PayMethod.EVEN, listOf("u1", "u2"), null)
+        repo.postExpense(
+            "g1",
+            "Pizza",
+            300.0,
+            "u1",
+            PayMethod.EVEN,
+            listOf("u1", "u2"),
+            null,
+            date = DAY
+        )
         repo.sendText("g1", "Pizza is paid")
         advanceTimeBy(20_000)
 
@@ -441,7 +455,16 @@ class OfflineGroupRepositoryTest {
         val firstRun = Job()
         val before = signedIn(process = CoroutineScope(coroutineContext + firstRun))
         remote.offline = true
-        before.postExpense("g1", "Ferry", 840.0, "u1", PayMethod.EVEN, listOf("u1"), null)
+        before.postExpense(
+            "g1",
+            "Ferry",
+            840.0,
+            "u1",
+            PayMethod.EVEN,
+            listOf("u1"),
+            null,
+            date = DAY
+        )
         runCurrent()
 
         // The app is killed and started again, still with no network.
@@ -776,5 +799,55 @@ class OfflineGroupRepositoryTest {
 
         assertEquals(SyncStatus.SYNCED, repo.profile.value.sync)
         assertFalse(db.outboxEntries().any())
+    }
+
+    @Test
+    fun anExpenseDate_isSentApartFromTheCreatedTime_andSurvivesBeingOffline() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.offline = true
+        connectivity.online.value = false
+        val threeDaysBefore = DAY - 3 * ExpenseDate.DAY_MILLIS
+        val postedAt = clock()
+
+        repo.postExpense(
+            "g1",
+            "Ferry",
+            300.0,
+            "u1",
+            PayMethod.EVEN,
+            listOf("u1", "u2"),
+            null,
+            date = threeDaysBefore
+        )
+        advanceTimeBy(20_000)
+
+        // Offline: it shows with its day, Pending, from the outbox.
+        val pending = repo.g1().messages.filterIsInstance<Message.Expense>().single()
+        assertEquals(SyncStatus.PENDING, pending.sync)
+        assertEquals(threeDaysBefore, pending.date)
+        assertTrue(remote.records.values.none { it is ExpenseRecord })
+
+        remote.offline = false
+        connectivity.online.value = true
+        runCurrent()
+
+        val sent = remote.records.values.filterIsInstance<ExpenseRecord>().single()
+        assertEquals(threeDaysBefore, sent.date)
+        assertEquals("created is when it was added", postedAt, sent.created)
+        val synced = repo.g1().messages.filterIsInstance<Message.Expense>().single()
+        assertEquals(SyncStatus.SYNCED, synced.sync)
+        assertEquals(threeDaysBefore, synced.date)
+    }
+
+    @Test
+    fun anExpenseFromBeforeExpenseDates_showsTheDayItWasCreated() = runTest {
+        remote.storeQuietly(trip)
+        // Saved before FR-03: the date is the moment it was created, not a day.
+        remote.storeQuietly(expense("e1", by = "u2", created = DAY + 5 * 60 * 60 * 1_000L))
+        val repo = signedIn()
+
+        val bill = repo.g1().messages.filterIsInstance<Message.Expense>().single()
+        assertEquals(ExpenseDate.day(DAY + 5 * 60 * 60 * 1_000L), bill.date)
     }
 }

@@ -13,6 +13,7 @@ import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SplitMode
 import com.example.splendit.data.model.SyncStatus
+import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.ExpenseDraft
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.Wheel
@@ -132,7 +133,8 @@ class GroupViewModel(
         val draft = ExpenseDraft(
             me = me,
             participants = g.members,
-            method = repository.settings.value.defaultGame
+            method = repository.settings.value.defaultGame,
+            date = ExpenseDate.today(clock())
         )
         sheet.value = SheetState(open = true, draft = draft)
     }
@@ -146,6 +148,11 @@ class GroupViewModel(
         editDraft { it.copy(amount = value.filter { c -> c.isDigit() || c == '.' || c == ',' }) }
 
     fun onTitleChange(value: String) = editDraft { it.copy(title = value) }
+
+    /** [day] from the date picker; a day after today is ignored. */
+    fun onDateChange(day: Long) = editDraft {
+        if (ExpenseDate.isAllowed(day, clock())) it.copy(date = day) else it
+    }
     fun toggleParticipant(id: String) = editDraft { it.toggleParticipant(id) }
     fun toggleAllParticipants() = editDraft { d -> group?.let { d.toggleAll(it.members) } ?: d }
     fun onSplitModeChange(mode: SplitMode) = editDraft { it.withSplit(mode) }
@@ -230,7 +237,8 @@ class GroupViewModel(
             payer = winner,
             method = g.type,
             participants = d.participants,
-            shares = if (d.split == SplitMode.EQUAL) null else g.fractions
+            shares = if (d.split == SplitMode.EQUAL) null else g.fractions,
+            date = d.date
         )
         game.value = null
         sheet.value = SheetState()
@@ -337,6 +345,7 @@ class GroupViewModel(
                         method = m.method.label.uppercase(),
                         title = m.title,
                         total = fmt(m.total),
+                        dateLabel = ExpenseDate.label(m.date, clock()),
                         payerInitials = payer.initials,
                         payerLine = if (m.payer ==
                             me
@@ -402,6 +411,8 @@ class GroupViewModel(
         return ExpenseSheetUiState(
             draft = d,
             currencyLabel = currencyLabel,
+            dateLabel = ExpenseDate.label(d.date, clock()),
+            latestDate = ExpenseDate.today(clock()),
             amountHint = when {
                 amount <= 0 -> "Enter the total"
                 d.split != SplitMode.EQUAL -> "Custom split across $n"
