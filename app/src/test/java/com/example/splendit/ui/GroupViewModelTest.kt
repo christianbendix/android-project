@@ -2,15 +2,16 @@ package com.example.splendit.ui
 
 import androidx.lifecycle.SavedStateHandle
 import com.example.splendit.data.InMemoryGroupRepository
+import com.example.splendit.data.SeedData
 import com.example.splendit.data.SeedData.ME
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SplitMode
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.Ledger
-import com.example.splendit.ui.group.ChatItem
 import com.example.splendit.ui.group.GamePhase
 import com.example.splendit.ui.group.GroupViewModel
+import com.example.splendit.ui.group.TransactionItem
 import com.example.splendit.ui.navigation.Routes
 import kotlin.random.Random
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -71,14 +72,51 @@ class GroupViewModelTest {
     }
 
     @Test
-    fun sendTextAppendsBubbleAndClearsInput() = runTest {
-        val (_, vm) = setUp("g2")
-        vm.onChatTextChange("  hello  ")
-        vm.sendText()
-        val last = vm.uiState.value.items.last()
-        assertTrue(last is ChatItem.Bubble)
-        assertEquals("hello", (last as ChatItem.Bubble).text)
-        assertEquals("", vm.uiState.value.chatText)
+    fun myBalanceIsAtTheTop_signed() = runTest {
+        assertEquals("−210 kr", setUp("g1").second.uiState.value.balanceAmount)
+        assertEquals("+160 kr", setUp("g2").second.uiState.value.balanceAmount)
+        assertEquals("0 kr", setUp("g4").second.uiState.value.balanceAmount)
+    }
+
+    @Test
+    fun transactions_areNewestFirst_byTheDayTheyHappened_thenByWhenTheyWereAdded() = runTest {
+        val day = ExpenseDate.DAY_MILLIS
+        val today = 1_798_243_200_000L
+        var now = today + day / 2
+        val repo = InMemoryGroupRepository(initial = SeedData.groups, clock = { now })
+        val vm = GroupViewModel(
+            repo,
+            SavedStateHandle(mapOf(Routes.ARG_GROUP_ID to "g2")),
+            Random(42),
+            clock = { now }
+        )
+        fun post(title: String, date: Long) {
+            now += 1_000
+            val members = listOf(ME, "oliver")
+            repo.postExpense("g2", title, 100.0, "oliver", PayMethod.EVEN, members, null, date)
+        }
+        post("Yesterday's taxi", today - day)
+        post("Today's lunch", today)
+        // Added last, but it happened two days ago: it goes below the others.
+        post("Forgotten receipt", today - 2 * day)
+        now += 1_000
+        val lunch = repo.group("g2")!!.messages.filterIsInstance<Message.Expense>()
+            .first { it.title == "Today's lunch" }
+        repo.pay("g2", lunch.id, ME)
+
+        val titles = vm.uiState.value.transactions.take(4).map {
+            when (it) {
+                is TransactionItem.Bill -> it.title
+                is TransactionItem.Settlement -> it.line
+            }
+        }
+        assertEquals(
+            listOf("You paid Oliver", "Today's lunch", "Yesterday's taxi", "Forgotten receipt"),
+            titles
+        )
+        val settlement = vm.uiState.value.transactions.first() as TransactionItem.Settlement
+        assertEquals("50 kr", settlement.amount)
+        assertEquals("Today", settlement.dateLabel)
     }
 
     @Test
@@ -233,8 +271,9 @@ class GroupViewModelTest {
         fun ida() = vm.uiState.value.balances!!.debts.single { it.from == "ida" }
         assertEquals("Reminded", ida().remindLabel)
         assertFalse(ida().canRemind)
-        val notes = repo.group("g2")!!.messages.filterIsInstance<Message.System>()
-        assertEquals("You reminded Ida to pay you 80 kr", notes.last().text)
+        val reminder = repo.group("g2")!!.messages.filterIsInstance<Message.Reminder>().single()
+        assertEquals("ida", reminder.to)
+        assertEquals(80.0, reminder.amount, 1e-9)
 
         now += GroupViewModel.REMIND_AGAIN_MILLIS
         vm.closeBalances()

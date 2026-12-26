@@ -1,9 +1,6 @@
 package com.example.splendit.ui.group
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -17,18 +14,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,24 +29,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
 import com.example.splendit.R
 import com.example.splendit.ui.components.AccentOutlineButton
 import com.example.splendit.ui.components.Avatar
@@ -62,7 +55,6 @@ import com.example.splendit.ui.components.FadeDivider
 import com.example.splendit.ui.components.OfflineBanner
 import com.example.splendit.ui.components.PrimaryButton
 import com.example.splendit.ui.components.SwIcon
-import com.example.splendit.ui.components.SwTextField
 import com.example.splendit.ui.components.SyncChip
 import com.example.splendit.ui.components.Tag
 import com.example.splendit.ui.theme.Sw
@@ -74,10 +66,6 @@ fun GroupScreen(
     viewModel: GroupViewModel = viewModel(factory = GroupViewModel.Factory)
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val pickPhoto =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) viewModel.sendImage(uri.toString())
-        }
 
     BackHandler(enabled = state.sheet != null) { viewModel.closeSheet() }
     BackHandler(enabled = state.game != null) { viewModel.closeGame() }
@@ -88,39 +76,20 @@ fun GroupScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Column(Modifier.fillMaxSize().imePadding()) {
+        Column(Modifier.fillMaxSize()) {
             GroupHeader(state, onBack, onInfo = { onOpenInfo(viewModel.groupId) })
             state.offlineBanner?.let {
                 OfflineBanner(it, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp))
             }
-            BalanceBanner(
+            Transactions(
                 state,
                 onSettle = viewModel::settleAll,
-                onOpen = viewModel::openBalances
-            )
-            Chat(
-                state.items,
+                onOpenBalances = viewModel::openBalances,
                 onPay = viewModel::pay,
                 onRetry = viewModel::retry,
                 modifier = Modifier.weight(1f)
             )
-            Composer(
-                text = state.chatText,
-                onTextChange = viewModel::onChatTextChange,
-                onSend = viewModel::sendText,
-                onPhoto = if (state.canSendPhotos) {
-                    {
-                        pickPhoto.launch(
-                            PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.ImageOnly
-                            )
-                        )
-                    }
-                } else {
-                    null
-                },
-                onExpense = viewModel::openSheet
-            )
+            AddExpenseBar(onExpense = viewModel::openSheet)
         }
         state.balances?.let {
             BalancesSheet(it, onRemind = viewModel::remind, onClose = viewModel::closeBalances)
@@ -186,59 +155,48 @@ private fun GroupHeader(state: GroupUiState, onBack: () -> Unit, onInfo: () -> U
 /** For UI tests: the header's name and members open the group's info. */
 const val GROUP_INFO = "group_info"
 
+/** FR-04-B: my balance in the group, at the top of the list. Tap for everyone's. */
 @Composable
-private fun BalanceBanner(state: GroupUiState, onSettle: () -> Unit, onOpen: () -> Unit) {
+private fun BalanceCard(state: GroupUiState, onSettle: () -> Unit, onOpen: () -> Unit) {
     val openLabel = stringResource(R.string.see_balances)
-    Row(
+    Column(
         Modifier
-            .padding(start = 14.dp, end = 14.dp, bottom = 6.dp)
             .fillMaxWidth()
-            .shadow(1.dp, RoundedCornerShape(14.dp))
-            .clip(RoundedCornerShape(14.dp))
+            .shadow(1.dp, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surface)
             .clickable(onClickLabel = openLabel, onClick = onOpen)
-            .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            .testTag(BALANCE_CARD)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(
-                    when (state.balanceTone) {
-                        BalanceTone.OWE -> Sw.colors.accent
-                        BalanceTone.OWED -> Sw.colors.accent
-                        BalanceTone.SETTLED -> Sw.colors.neutral700
-                    }
-                )
-        )
-        Text(
-            state.balanceText,
-            fontSize = if (state.balanceTone == BalanceTone.OWE) 15.sp else 13.sp,
-            fontWeight = if (state.balanceTone == BalanceTone.OWE) {
-                FontWeight.Medium
-            } else {
-                FontWeight.Normal
-            },
-            color = if (state.balanceTone == BalanceTone.OWE) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                Sw.colors.neutral300
-            },
-            modifier = Modifier.weight(1f)
-        )
-        state.settleLabel?.let {
-            PrimaryButton(
-                it,
-                onSettle,
-                height = 38.dp,
-                contentPadding = PaddingValues(horizontal = 8.dp),
-                modifier = Modifier.width(132.dp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.your_balance),
+                fontSize = 12.sp,
+                color = Sw.colors.neutral400,
+                modifier = Modifier.weight(1f)
             )
-        } ?: SwIcon(R.drawable.ic_chevron_right, size = 14.dp, tint = Sw.colors.neutral500)
+            Text(openLabel, fontSize = 12.sp, color = Sw.colors.accent300)
+            SwIcon(R.drawable.ic_chevron_right, size = 12.dp, tint = Sw.colors.accent300)
+        }
+        Text(
+            state.balanceAmount,
+            style = MaterialTheme.typography.headlineMedium,
+            color = when (state.balanceTone) {
+                BalanceTone.SETTLED -> Sw.colors.neutral400
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+        )
+        Text(state.balanceText, fontSize = 13.sp, color = Sw.colors.neutral300)
+        state.settleLabel?.let {
+            PrimaryButton(it, onSettle, height = 42.dp, modifier = Modifier.padding(top = 6.dp))
+        }
     }
 }
+
+/** For UI tests. */
+const val BALANCE_CARD = "balance_card"
 
 /** Everyone's balance and who owes whom, with Remind for those who owe me. */
 @Composable
@@ -345,117 +303,109 @@ private fun BoxScope.BalancesSheet(
 /** For UI tests. */
 const val BALANCES_SHEET = "balances_sheet"
 
+/** Balance on top, my unsent edits and reminders, then the transactions, newest first. */
 @Composable
-private fun Chat(
-    items: List<ChatItem>,
+private fun Transactions(
+    state: GroupUiState,
+    onSettle: () -> Unit,
+    onOpenBalances: () -> Unit,
     onPay: (String) -> Unit,
     onRetry: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
-    LaunchedEffect(items.size) {
-        if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
+    // When a transaction of mine lands on top (I just added it), bring it into view with its
+    // status, as the chat used to scroll to the newest message.
+    val newest = state.transactions.firstOrNull()
+    var seenNewest by rememberSaveable { mutableStateOf(newest?.id) }
+    LaunchedEffect(newest?.id) {
+        if (newest != null && newest.id != seenNewest && newest.sync != null) {
+            listState.animateScrollToItem(state.notes.size + 2)
+        }
+        seenNewest = newest?.id
     }
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = modifier.fillMaxWidth().testTag(TRANSACTIONS),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        items(items, key = { it.id }) { item ->
-            when (item) {
-                is ChatItem.System -> Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        item.text,
-                        fontSize = 11.5.sp,
-                        color = Sw.colors.neutral500,
-                        textAlign = TextAlign.Center
-                    )
-                    item.sync?.let { SyncChip(it, onRetry = { onRetry(item.id) }) }
+        item(key = "balance") { BalanceCard(state, onSettle, onOpenBalances) }
+        items(state.notes, key = { "note-${it.id}" }) { note ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    note.text,
+                    fontSize = 12.5.sp,
+                    color = Sw.colors.neutral400,
+                    modifier = Modifier.weight(1f)
+                )
+                SyncChip(note.sync, onRetry = { onRetry(note.id) })
+            }
+        }
+        item(key = "heading") {
+            Text(
+                stringResource(R.string.transactions),
+                fontSize = 12.sp,
+                color = Sw.colors.neutral400,
+                modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+            )
+        }
+        if (state.transactions.isEmpty()) {
+            item(key = "empty") {
+                Text(
+                    stringResource(R.string.no_transactions),
+                    fontSize = 13.sp,
+                    color = Sw.colors.neutral500,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+        }
+        items(state.transactions, key = { it.id }) { item ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                when (item) {
+                    is TransactionItem.Bill -> BillCard(item, onPay)
+                    is TransactionItem.Settlement -> SettlementRow(item)
                 }
-
-                is ChatItem.Bubble -> Aligned(item, onRetry) {
-                    val surface = MaterialTheme.colorScheme.surface
-                    Text(
-                        item.text,
-                        fontSize = 14.sp,
-                        color = if (item.mine) surface else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .widthIn(max = 280.dp)
-                            .shadow(if (item.mine) 0.dp else 1.dp, RoundedCornerShape(18.dp))
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                if (item.mine) Sw.colors.accent400 else surface
-                            )
-                            .padding(horizontal = 13.dp, vertical = 9.dp)
-                    )
+                item.sync?.let {
+                    SyncChip(it, onRetry = { onRetry(item.id) }, Modifier.padding(start = 6.dp))
                 }
-
-                is ChatItem.Photo -> Aligned(item, onRetry) {
-                    Box(
-                        Modifier
-                            .size(200.dp, 150.dp)
-                            .shadow(1.dp, RoundedCornerShape(18.dp))
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Sw.colors.accent600, Sw.colors.accent300)
-                                )
-                            )
-                    ) {
-                        if (item.uri != null) {
-                            AsyncImage(
-                                model = item.uri,
-                                contentDescription = stringResource(R.string.photo),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                }
-
-                is ChatItem.Bill -> Aligned(item, onRetry) { BillCard(item, onPay) }
             }
         }
     }
 }
 
+/** For UI tests. */
+const val TRANSACTIONS = "transactions"
+
 @Composable
-private fun Aligned(item: ChatItem, onRetry: (String) -> Unit, content: @Composable () -> Unit) {
-    val (mine, sender) = when (item) {
-        is ChatItem.Bubble -> item.mine to item.sender
-        is ChatItem.Photo -> item.mine to item.sender
-        is ChatItem.Bill -> item.mine to item.sender
-        is ChatItem.System -> false to null
-    }
-    Column(
-        Modifier.fillMaxWidth(),
-        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+private fun SettlementRow(item: TransactionItem.Settlement) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (sender != null) {
-            Text(
-                sender,
-                fontSize = 11.sp,
-                color = Sw.colors.neutral500,
-                modifier = Modifier.padding(horizontal = 10.dp)
-            )
+        Avatar(item.fromInitials, size = 30.dp, fontSize = 10.5.sp)
+        Column(Modifier.weight(1f)) {
+            Text(item.line, fontSize = 13.5.sp)
+            Text(item.dateLabel, fontSize = 11.5.sp, color = Sw.colors.neutral500)
         }
-        content()
-        item.sync?.let {
-            SyncChip(it, onRetry = { onRetry(item.id) }, Modifier.padding(horizontal = 10.dp))
-        }
+        Text(item.amount, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 @Composable
-private fun BillCard(bill: ChatItem.Bill, onPay: (String) -> Unit) {
+private fun BillCard(bill: TransactionItem.Bill, onPay: (String) -> Unit) {
     Column(
         Modifier
-            .width(272.dp)
+            .fillMaxWidth()
             .shadow(1.dp, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
             .background(
@@ -474,7 +424,11 @@ private fun BillCard(bill: ChatItem.Bill, onPay: (String) -> Unit) {
                 color = Sw.colors.accent300,
                 modifier = Modifier.padding(start = 6.dp).weight(1f)
             )
-            Text(bill.dateLabel, fontSize = 11.5.sp, color = Sw.colors.neutral500)
+            Text(
+                listOfNotNull(bill.addedBy, bill.dateLabel).joinToString(" · "),
+                fontSize = 11.5.sp,
+                color = Sw.colors.neutral500
+            )
         }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
@@ -522,62 +476,19 @@ private fun BillCard(bill: ChatItem.Bill, onPay: (String) -> Unit) {
 }
 
 @Composable
-private fun Composer(
-    text: String,
-    onTextChange: (String) -> Unit,
-    onSend: () -> Unit,
-    /** Null hides the photo button. */
-    onPhoto: (() -> Unit)?,
-    onExpense: () -> Unit
-) {
-    Row(
+private fun AddExpenseBar(onExpense: () -> Unit) {
+    Box(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        if (onPhoto != null) {
-            CircleIconButton(R.drawable.ic_photo, stringResource(R.string.send_photo), onPhoto)
-        }
-        SwTextField(
-            value = text,
-            onValueChange = onTextChange,
-            placeholder = stringResource(R.string.message),
-            background = MaterialTheme.colorScheme.background,
-            shape = CircleShape,
-            height = 40.dp,
-            onDone = onSend,
-            modifier = Modifier.weight(1f),
-            trailing = if (text.isBlank()) {
-                null
-            } else {
-                {
-                    Box(
-                        Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Sw.colors.accent400)
-                            .clickable(onClick = onSend),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        SwIcon(
-                            R.drawable.ic_send,
-                            size = 15.dp,
-                            tint = MaterialTheme.colorScheme.surface,
-                            contentDescription = stringResource(R.string.send)
-                        )
-                    }
-                }
-            }
-        )
         AccentOutlineButton(
             stringResource(R.string.expense),
             onExpense,
             icon = R.drawable.ic_plus,
-            modifier = Modifier.height(40.dp)
+            modifier = Modifier.fillMaxWidth().height(44.dp)
         )
     }
 }
