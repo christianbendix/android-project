@@ -56,6 +56,7 @@
 
     <!-- Create group -->
     <string name="group_name">Group name</string>
+    <string name="group_name_too_long">A group name can be at most %1$d characters</string>
     <string name="invite_people">Invite people</string>
     <string name="search_friends">Search friends</string>
     <string name="add">Add</string>

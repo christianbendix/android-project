@@ -35,6 +35,7 @@ import com.example.splendit.ui.components.AccentOutlineButton
 import com.example.splendit.ui.components.Avatar
 import com.example.splendit.ui.components.CircleIconButton
 import com.example.splendit.ui.components.FadeDivider
+import com.example.splendit.ui.components.NameHint
 import com.example.splendit.ui.components.PrimaryButton
 import com.example.splendit.ui.components.ScreenHeader
 import com.example.splendit.ui.components.SwTextField
@@ -150,8 +151,10 @@ private fun Details(state: EditGroupUiState, actions: EditGroupActions) {
                 value = state.name,
                 onValueChange = actions.onNameChange,
                 placeholder = "Roskilde 2026",
+                isError = state.nameTooLong,
                 modifier = Modifier.fillMaxWidth().testTag(GROUP_NAME_FIELD)
             )
+            NameHint(state.nameTooLong, state.nameCounter)
         } else {
             Text(state.name, fontSize = 16.sp)
         }

@@ -115,6 +115,17 @@ def edits_and_reminders(admin_pb):
     assert not admin_pb.exists("group_changes", pid("cname3"))
     print("OK: a resend, removing the admin, an empty name and a non-admin's edit are refused.")
 
+    forty = "x" * 40
+    assert change(m, mads, "cname4", "name", forty + "y") == 400
+    assert change(m, mads, "cname5", "name", "  " + forty + "  ") == 200
+    assert group()["name"] == forty, "the name is trimmed, and 40 characters is allowed"
+    assert change(m, mads, "cname6", "name", "Roskilde 2027") == 200
+    new_group = {"admin": mads, "members": [mads], "description": ""}
+    assert post(m, "groups", {"id": pid("gtoolong"), "name": forty + "y", **new_group}) == 400
+    assert post(m, "groups", {"id": pid("gblank"), "name": "   ", **new_group}) == 400
+    assert post(m, "groups", {"id": pid("gforty"), "name": forty, **new_group}) == 200
+    print("OK: group names are required and at most 40 characters, for new groups and renames.")
+
     reminder = {"group": roskilde, "from": sofie, "to": emil, "amount_ore": 15000}
     assert post(s, "reminders", {"id": pid("rem1"), **reminder}) == 200
     assert login("emil@example.com").exists("reminders", pid("rem1"))

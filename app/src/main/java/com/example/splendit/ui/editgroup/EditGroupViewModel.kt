@@ -12,6 +12,7 @@ import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.UserLookup
 import com.example.splendit.data.model.Group
 import com.example.splendit.data.model.Person
+import com.example.splendit.domain.GroupName
 import com.example.splendit.domain.Phone
 import com.example.splendit.ui.groupRepository
 import com.example.splendit.ui.navigation.Routes
@@ -58,7 +59,9 @@ data class EditGroupUiState(
     @StringRes val lookupError: Int? = null,
     val changed: Boolean = false
 ) {
-    val canSave: Boolean get() = isAdmin && changed && name.isNotBlank()
+    val canSave: Boolean get() = isAdmin && changed && GroupName.problem(name) == null
+    val nameTooLong: Boolean get() = GroupName.problem(name) == GroupName.Problem.TOO_LONG
+    val nameCounter: String get() = GroupName.counter(name)
     val canLookup: Boolean get() = isAdmin && lookup.isNotBlank() && !lookupBusy
 }
 

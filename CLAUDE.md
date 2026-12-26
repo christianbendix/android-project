@@ -37,8 +37,10 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   group edits (`group_changes`), reminders and profile edits are created like
   any write and the server hook applies them (`backend/pb_hooks/changes.pb.js`).
   Don't add update or delete requests to the outbox; add an edit record and
-  apply it in the hook. Until the server has it, `OfflineGroupRepository`
-  applies a pending edit itself (not a failed one). `InMemoryGroupRepository`
+  apply it in the hook. A rule the app and the server share (e.g. `GroupName`:
+  required, at most 40 characters) lives in `domain/` and in
+  `backend/pb_hooks/rules.js`, with a test on each side. Until the server has
+  it, `OfflineGroupRepository` applies a pending edit itself (not a failed one). `InMemoryGroupRepository`
   with `SeedData` is only for unit tests, UI tests and previews. `domain/`
   (`Ledger`, `ExpenseDraft`, `Wheel`, `Phone`) is pure Kotlin with no Android
   types, so debt and split rules are unit tested on the JVM.
@@ -97,7 +99,10 @@ Jetpack Compose, following the course's MVVM lectures (Android 2 & 3).
   use `performSemanticsAction(SemanticsActions.OnClick)`. Check locally with `adb shell wm size 480x800` and
   `adb shell wm density 240` (`reset` both afterwards).
 - **Backend** — `backend/`: PocketBase migrations (schema and access rules),
-  the `lookup` and `changes` hooks, and the demo seed script. A schema change is a new file in
+  the `lookup` and `changes` hooks, `rules.js` (shared by the hooks; test with
+  `node backend/scripts/test_rules.mjs`), and the demo seed script. After a
+  hook or migration change, run `backend/scripts/check_fresh_server.py`
+  (needs `pocketbase` on the PATH or `PB_BIN`). A schema change is a new file in
   `backend/pb_migrations/`, never an edit to one that has run. `DEMO.md` is the
   three-emulator run-through.
 - **Notifications** — `GroupNotifier` turns `GroupRepository.events` (changes
