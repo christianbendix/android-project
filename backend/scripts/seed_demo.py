@@ -17,6 +17,9 @@ Safe to run again: every record has a fixed id and existing ones are skipped.
     # payments and messages), delete the account user 1 made last time, then seed again.
     python3 backend/scripts/seed_demo.py --reset --delete-user peter@example.com
 
+    # Give every seeded user DEMO_PASSWORD, also those that already exist (it signs them out).
+    python3 backend/scripts/seed_demo.py --set-password
+
 Standard library only, so it runs anywhere Python 3.8+ does.
 """
 
@@ -197,7 +200,7 @@ def reset(pb, delete_users):
             print(f"Deleted user {email}.")
 
 
-def seed(pb, password):
+def seed(pb, password, set_password=False):
     users = {key: pid(key) for key, *_ in USERS}
     for key, name, phone, email in USERS:
         new = pb.create("users", {
@@ -210,6 +213,15 @@ def seed(pb, password):
             "name": name,
             "phone": phone,
         })
+        if not new and set_password:
+            status, body = pb.request("PATCH", f"/api/collections/users/records/{users[key]}", {
+                "password": password,
+                "passwordConfirm": password,
+            })
+            if status != 200:
+                sys.exit(f"Setting the password of {email} failed ({status}): {body}")
+            print(f"New password for {name} ({email})")
+            continue
         print(f"{'Created' if new else 'Kept   '} user {name} ({phone}, {email})")
 
     for group in GROUPS:
@@ -272,6 +284,8 @@ def main():
                         help="delete every group a demo user is in before seeding")
     parser.add_argument("--delete-user", action="append", default=[], metavar="EMAIL",
                         help="also delete this account (e.g. user 1 from the last rehearsal)")
+    parser.add_argument("--set-password", action="store_true",
+                        help="give users that already exist DEMO_PASSWORD too")
     args = parser.parse_args()
 
     env = {}
@@ -286,7 +300,7 @@ def main():
     pb.login_superuser(env["PB_ADMIN_EMAIL"], env["PB_ADMIN_PASSWORD"])
     if args.reset or args.delete_user:
         reset(pb, args.delete_user)
-    seed(pb, env["DEMO_PASSWORD"])
+    seed(pb, env["DEMO_PASSWORD"], args.set_password)
     print("\nDone. Log in on emulator 2 as sofie@example.com and on emulator 3 as "
           "mads@example.com, with DEMO_PASSWORD.")
 

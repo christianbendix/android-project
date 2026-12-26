@@ -65,6 +65,15 @@ sealed interface Message {
     ) : Message
 
     /** A settlement: [from] paid [to] their share of [expenseId]. */
+    /** A chat message from a member. */
+    data class Text(
+        override val id: String,
+        val from: String,
+        val text: String,
+        val timestamp: Long,
+        override val sync: SyncStatus = SyncStatus.SYNCED
+    ) : Message
+
     /**
      * FR-07: a request to let the wheel pick who pays. It counts in no balance until it is
      * decided: then the server's expense (with the same id) does.

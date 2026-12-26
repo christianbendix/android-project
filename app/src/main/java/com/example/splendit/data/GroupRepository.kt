@@ -7,6 +7,7 @@ import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.Profile
 import com.example.splendit.data.model.SpinStatus
+import com.example.splendit.domain.ChatText
 import com.example.splendit.domain.Ledger
 import com.example.splendit.domain.ReminderLimit
 import com.example.splendit.domain.Wheel
@@ -112,6 +113,9 @@ interface GroupRepository {
 
     /** Marks [personId]'s share of expense [expenseId] as paid. */
     fun pay(groupId: String, expenseId: String, personId: String)
+
+    /** A chat message to the group; blank or over [ChatText.MAX_LENGTH] does nothing. */
+    fun sendText(groupId: String, text: String)
 
     /**
      * FR-07: asks everyone on the bill to let the wheel pick who pays it. Nobody draws here: once
@@ -356,6 +360,11 @@ class InMemoryGroupRepository(
         val (paid, share) = Ledger.pay(g, expenseId, personId) ?: return@update g
         if (expense == null) return@update g
         paid.plus(Message.Payment(nextId(), personId, expense.payer, share, expenseId, clock()))
+    }
+
+    override fun sendText(groupId: String, text: String) {
+        val clean = ChatText.clean(text) ?: return
+        update(groupId) { it.plus(Message.Text(nextId(), me, clean, clock())) }
     }
 
     override fun requestSpin(

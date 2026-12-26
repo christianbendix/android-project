@@ -15,7 +15,7 @@ import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.data.model.SplitMode
-import com.example.splendit.data.model.SyncStatus
+import com.example.splendit.domain.ChatText
 import com.example.splendit.domain.ExpenseDate
 import com.example.splendit.domain.ExpenseDraft
 import com.example.splendit.domain.Ledger
@@ -74,6 +74,7 @@ class GroupViewModel(
     private val me: String get() = repository.me
 
     private val sheet = MutableStateFlow(SheetState())
+    private val chatText = MutableStateFlow("")
     private val game = MutableStateFlow<GameState?>(null)
     private val balancesOpen = MutableStateFlow(false)
     private var gameJob: Job? = null
@@ -95,6 +96,8 @@ class GroupViewModel(
                     balances = if (open) balancesState(g) else null
                 )
             }
+        }.combine(chatText) { state, text ->
+            state.copy(chatText = text)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, GroupUiState())
 
     init {
@@ -124,6 +127,19 @@ class GroupViewModel(
 
     /** Sends a write that failed (refused, or 24 hours without success) again. */
     fun retry(itemId: String) = repository.retry(itemId)
+
+    // Chat
+
+    fun onChatTextChange(value: String) {
+        chatText.value = value.take(ChatText.MAX_LENGTH)
+    }
+
+    /** Sends the message; it shows at once, at the bottom, with its status. */
+    fun sendText() {
+        val text = ChatText.clean(chatText.value) ?: return
+        repository.sendText(groupId, text)
+        chatText.value = ""
+    }
 
     fun pay(expenseId: String) = repository.pay(groupId, expenseId, me)
 
@@ -398,7 +414,6 @@ class GroupViewModel(
                 else -> BalanceTone.SETTLED
             },
             settleLabel = if (owing.isNotEmpty()) "Settle ${fmt(b)}" else null,
-            notes = notes(g),
             transactions = transactions(g),
             sheet = if (sh.open && sh.draft != null) {
                 sheetState(g, sh.draft, editing = sh.editing != null)
@@ -409,42 +424,43 @@ class GroupViewModel(
         )
     }
 
-    /** My edits and reminders that haven't reached the server, with their status. */
-    private fun notes(g: Group): List<PendingNote> = g.messages.mapNotNull { m ->
-        if (m.sync == SyncStatus.SYNCED) return@mapNotNull null
-        when (m) {
-            is Message.Change -> PendingNote(m.id, m.text, m.sync)
-            is Message.Reminder -> PendingNote(
-                m.id,
-                "You reminded ${repository.person(m.to).shortName} to pay " +
-                    repository.format(m.amount),
-                m.sync
-            )
-            else -> null
-        }
-    }
-
     /**
-     * FR-04-B: expenses and settlements, newest first: by the day they happened, then by when
-     * they were added. A settlement happened on the day it was made.
+     * The group as a chat, oldest first, in the order things were posted: an expense dated
+     * last week but added now is at the bottom, with its date on the card (FR-03).
      */
     private fun transactions(g: Group): List<TransactionItem> {
         val now = clock()
-        return g.messages
-            .mapNotNull { m ->
-                when (m) {
-                    is Message.Expense -> Triple(m.date, m.timestamp, bill(m, now))
-                    is Message.Payment ->
-                        Triple(ExpenseDate.day(m.timestamp), m.timestamp, settlement(m, now))
-                    is Message.Spin -> Triple(m.date, m.timestamp, spinRequest(m, now))
-                    else -> null
-                }
+        return g.messages.mapNotNull { m ->
+            when (m) {
+                is Message.Expense -> bill(m, now)
+                is Message.Payment -> settlement(m, now)
+                is Message.Spin -> spinRequest(m, now)
+                is Message.Text -> TransactionItem.Text(
+                    id = m.id,
+                    mine = m.from == me,
+                    sender = if (m.from == me) null else repository.person(m.from).shortName,
+                    text = m.text,
+                    timeLabel = timeLabel(m.timestamp, now),
+                    sync = m.sync.takeIf { m.from == me }
+                )
+                is Message.Change -> TransactionItem.Note(
+                    m.id,
+                    m.text,
+                    m.sync.takeIf { m.by == me }
+                )
+                is Message.Reminder -> TransactionItem.Note(
+                    m.id,
+                    if (m.from == me) {
+                        "You reminded ${name(m.to)} to pay ${repository.format(m.amount)}"
+                    } else {
+                        "${name(m.from)} reminded ${if (m.to == me) "you" else name(m.to)} " +
+                            "to pay ${repository.format(m.amount)}"
+                    },
+                    m.sync.takeIf { m.from == me }
+                )
+                is Message.System -> TransactionItem.Note(m.id, m.text)
             }
-            .sortedWith(
-                compareByDescending<Triple<Long, Long, TransactionItem>> { it.first }
-                    .thenByDescending { it.second }
-            )
-            .map { it.third }
+        }
     }
 
     private fun settlement(m: Message.Payment, now: Long): TransactionItem.Settlement {
@@ -457,7 +473,8 @@ class GroupViewModel(
             amount = repository.format(m.amount),
             dateLabel = ExpenseDate.label(ExpenseDate.day(m.timestamp), now),
             // My writes always show where they are; others' only arrive once synced.
-            sync = m.sync.takeIf { m.from == me }
+            sync = m.sync.takeIf { m.from == me },
+            mine = m.from == me
         )
     }
 
@@ -498,7 +515,8 @@ class GroupViewModel(
                 false -> "You said no"
             },
             sync = if (mine) m.sync else m.myAnswerSync,
-            retryId = if (mine) m.id else m.myAnswerId ?: m.id
+            retryId = if (mine) m.id else m.myAnswerId ?: m.id,
+            mine = mine
         )
     }
 
