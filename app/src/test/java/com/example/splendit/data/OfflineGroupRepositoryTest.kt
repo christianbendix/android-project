@@ -4,6 +4,7 @@ import com.example.splendit.auth.Session
 import com.example.splendit.data.local.OutboxStatus
 import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
+import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.data.remote.ExpenseChangeRecord
 import com.example.splendit.data.remote.ExpenseRecord
@@ -13,6 +14,8 @@ import com.example.splendit.data.remote.PaymentRecord
 import com.example.splendit.data.remote.ProfileChangeRecord
 import com.example.splendit.data.remote.ProfilePhotoRecord
 import com.example.splendit.data.remote.ReminderRecord
+import com.example.splendit.data.remote.SpinRecord
+import com.example.splendit.data.remote.SpinResponseRecord
 import com.example.splendit.data.remote.UserRecord
 import com.example.splendit.data.sync.Backoff
 import com.example.splendit.data.sync.FixedConnectivity
@@ -1114,6 +1117,185 @@ class OfflineGroupRepositoryTest {
         repo.remind("g1", "u3")
         runCurrent()
         assertTrue(db.outboxEntries().isEmpty())
+    }
+
+    // Server-backed wheel (FR-07)
+
+    private fun OfflineGroupRepository.askToSpin() =
+        requestSpin("g1", "Firewood", 300.0, listOf("u1", "u2", "u3"), null, date = DAY)
+
+    private fun OfflineGroupRepository.spins() = g1().messages.filterIsInstance<Message.Spin>()
+
+    private fun sofiesSpin() = SpinRecord(
+        id = "sp1",
+        group = "g1",
+        creator = "u2",
+        title = "Firewood",
+        amountOre = 30_000,
+        date = DAY,
+        participants = listOf("u1", "u2", "u3"),
+        shares = mapOf("u1" to 15_000L, "u2" to 10_000L, "u3" to 5_000L),
+        created = 3_000
+    )
+
+    @Test
+    fun mySpinRequest_showsAtOnceAsPending_offline_countsInNoBalance_andIsSentOnceOnline() =
+        runTest {
+            remote.storeQuietly(trip)
+            remote.storeQuietly(expense("e1", by = "u2"))
+            val repo = signedIn()
+            val before = Ledger.debts(repo.g1())
+            remote.offline = true
+
+            repo.askToSpin()
+            runCurrent()
+
+            val spin = repo.spins().single()
+            assertEquals(SyncStatus.PENDING, spin.sync)
+            assertEquals(SpinStatus.PENDING, spin.status)
+            assertEquals(listOf("u2", "u3"), spin.waitingFor)
+            assertEquals("not until it is decided", before, Ledger.debts(repo.g1()))
+            assertEquals(1, db.outboxEntries().size)
+
+            remote.offline = false
+            advanceTimeBy(Backoff.MAX_MILLIS)
+
+            val sent = remote.records.values.filterIsInstance<SpinRecord>().single()
+            assertEquals(spin.id, sent.id)
+            assertEquals(SpinRecord.STATUS_PENDING to "", sent.status to sent.winner)
+            assertEquals(SyncStatus.SYNCED, repo.spins().single().sync)
+            assertTrue("sent once", db.outboxEntries().isEmpty())
+        }
+
+    @Test
+    fun aSpinRequestTheServerRefuses_isShownAsFailed_andCanBeRetried() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.rejectWith = 400
+
+        repo.askToSpin()
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        val failed = repo.spins().single()
+        assertEquals(SyncStatus.FAILED, failed.sync)
+        remote.rejectWith = null
+        repo.retry(failed.id)
+        runCurrent()
+        assertEquals(SyncStatus.SYNCED, repo.spins().single().sync)
+    }
+
+    @Test
+    fun someonesSpin_asksMe_myAnswerCountsWhilePending_andARefusedOneDoesnt() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+
+        remote.push(sofiesSpin())
+        runCurrent()
+
+        val asked = events.filterIsInstance<GroupEvent.SpinRequested>().single()
+        assertEquals("Sofie" to "Firewood", asked.by to asked.title)
+        val spin = repo.spins().single()
+        assertEquals("the segments are the shares", listOf(0.5, 1.0 / 3, 1.0 / 6), spin.weights)
+        assertEquals(mapOf("u2" to true), spin.answers)
+
+        remote.offline = true
+        repo.answerSpin("g1", "sp1", accept = true)
+        runCurrent()
+        assertEquals("pending, it counts", true, repo.spins().single().answers["u1"])
+        assertEquals(SyncStatus.PENDING, repo.spins().single().myAnswerSync)
+
+        remote.offline = false
+        remote.rejectWith = 400
+        advanceTimeBy(Backoff.MAX_MILLIS)
+        val refused = repo.spins().single()
+        assertEquals(SyncStatus.FAILED, refused.myAnswerSync)
+        assertNull("refused, it doesn't", refused.answers["u1"])
+        assertEquals(listOf("u1", "u3"), refused.waitingFor)
+
+        remote.rejectWith = null
+        repo.retry(refused.myAnswerId!!)
+        runCurrent()
+        val answer = remote.records.values.filterIsInstance<SpinResponseRecord>().single()
+        assertEquals(Triple("sp1", "u1", true), Triple(answer.spin, answer.user, answer.accept))
+        assertNull("through: nothing left to show", repo.spins().single().myAnswerSync)
+        assertEquals(true, repo.spins().single().answers["u1"])
+
+        repo.answerSpin("g1", "sp1", accept = false)
+        runCurrent()
+        assertEquals("one answer each", 1, remote.records.values.count { it is SpinResponseRecord })
+    }
+
+    @Test
+    fun theServersDraw_becomesTheBill_andEveryoneHearsWhoPays_once() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.push(sofiesSpin())
+        runCurrent()
+        events.clear()
+
+        remote.decideSpin("sp1", winner = "u3")
+        runCurrent()
+
+        assertTrue("decided, it is no request", repo.spins().isEmpty())
+        val bill = repo.g1().messages.filterIsInstance<Message.Expense>().single()
+        assertEquals("sp1" to "u3", bill.id to bill.payer)
+        assertEquals(PayMethod.WHEEL, bill.method)
+        assertEquals(SpinStatus.DRAWN, bill.spin!!.status)
+        assertEquals("u3", bill.spin!!.winner)
+        assertEquals(150.0, Ledger.debts(repo.g1()).single { it.from == "u1" }.amount, 1e-9)
+        val result = events.single() as GroupEvent.WheelResult
+        assertEquals("Mads" to "Firewood", result.payer to result.title)
+        assertEquals("not a new-expense notice too", 1, events.size)
+
+        // A reload (reconnect) doesn't announce it again.
+        remote.disconnect()
+        advanceTimeBy(4_001)
+        assertEquals(1, events.size)
+    }
+
+    @Test
+    fun mySpin_decidedWhileTheAppWasClosed_isAnnouncedOnTheNextLoad_andReadOfflineAfter() =
+        runTest {
+            remote.storeQuietly(trip)
+            val firstRun = Job()
+            val repo = signedIn(process = CoroutineScope(coroutineContext + firstRun))
+            repo.askToSpin()
+            advanceTimeBy(Backoff.MAX_MILLIS)
+            val id = repo.spins().single().id
+            firstRun.cancel()
+
+            remote.decideSpin(id, winner = null, decliner = "u2", quietly = true)
+            val second = Job()
+            signedIn(process = CoroutineScope(coroutineContext + second))
+            val fell = events.filterIsInstance<GroupEvent.SpinFellBack>().single()
+            assertEquals(
+                Triple("Sofie", "You", "Firewood"),
+                Triple(fell.decliner, fell.payer, fell.title)
+            )
+            second.cancel()
+
+            remote.offline = true
+            val offline = signedIn()
+            val bill = offline.g1().messages.filterIsInstance<Message.Expense>().single()
+            assertEquals(PayMethod.EVEN to "u1", bill.method to bill.payer)
+            assertEquals(SpinStatus.FALLBACK to "u2", bill.spin!!.status to bill.spin!!.decliner)
+        }
+
+    @Test
+    fun theOneWhoSaidNo_isNotToldWhatTheyDid() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn()
+        remote.push(sofiesSpin())
+        runCurrent()
+        repo.answerSpin("g1", "sp1", accept = false)
+        runCurrent()
+        events.clear()
+
+        remote.decideSpin("sp1", winner = null, decliner = "u1")
+        runCurrent()
+
+        assertTrue(events.toString(), events.isEmpty())
+        assertEquals("u2", repo.g1().messages.filterIsInstance<Message.Expense>().single().payer)
     }
 
     // Profile photo (FR-01-B)

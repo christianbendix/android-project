@@ -15,6 +15,8 @@ import com.example.splendit.data.DataStoreNotificationSettings
 import com.example.splendit.data.GroupRepository
 import com.example.splendit.data.NotificationSettingsStore
 import com.example.splendit.data.OfflineGroupRepository
+import com.example.splendit.data.PreferencesSeenSpins
+import com.example.splendit.data.SeenSpins
 import com.example.splendit.data.local.SpentItDatabase
 import com.example.splendit.data.remote.GroupRemote
 import com.example.splendit.data.remote.PocketBaseDataApi
@@ -85,6 +87,10 @@ class AppContainer(private val context: Context, private val scope: CoroutineSco
     /** Instrumented tests swap in a fake before the activity starts, to skip the backend. */
     var authRepository: AuthRepository =
         PocketBaseAuthRepository(PocketBaseApi(client, baseUrl), store)
+        @VisibleForTesting set
+
+    /** FR-07: which drawn spins this phone has played already. */
+    var seenSpins: SeenSpins = PreferencesSeenSpins(context)
         @VisibleForTesting set
 
     /** Which notifications the user wants; Profile changes it. */

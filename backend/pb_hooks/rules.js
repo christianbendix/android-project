@@ -97,7 +97,68 @@ function removeMemberProblem(member, expenses, payments) {
     : "They are still owed money in this group. Settle up before removing them."
 }
 
+/**
+ * FR-07. Why a spin request can't be made, or null. Shares are øre per participant (null or {}
+ * for an equal split), as on an expense.
+ */
+function spinProblem({ creator, members, participants, amountOre, shares, title }) {
+  if (!String(title || "").trim()) return "A spin needs a title."
+  if (!Number.isInteger(amountOre) || amountOre <= 0) return "The amount must be more than 0."
+  if (!participants || participants.length < 2) return "A spin needs at least two people."
+  if (new Set(participants).size !== participants.length) return "Someone is on it twice."
+  if (!participants.every((id) => members.includes(id))) {
+    return "Everyone on a spin must be in the group."
+  }
+  if (!participants.includes(creator)) return "You must be on your own spin."
+  const s = shares && Object.keys(shares).length > 0 ? shares : null
+  if (s) {
+    if (!participants.every((id) => Number.isInteger(s[id]) && s[id] >= 0)) {
+      return "Give a share for everyone on the spin."
+    }
+    if (participants.reduce((a, id) => a + s[id], 0) !== amountOre) {
+      return "The shares must add up to the amount."
+    }
+    if (participants.every((id) => s[id] === 0)) return "Someone must have a share."
+  }
+  return null
+}
+
+/** The wheel's segments: each participant's share under the chosen split (FR-07). */
+function spinWeights(participants, shares) {
+  const s = shares && Object.keys(shares).length > 0 ? shares : null
+  return participants.map((id) => (s ? s[id] : 1))
+}
+
+/**
+ * Weighted draw, the same as Wheel.pickIndex in the app. [u] is uniform in [0, 1). The first
+ * index whose running total is above u * total wins, so a share of 0 can never be picked.
+ */
+function pickIndex(weights, u) {
+  const total = weights.reduce((a, b) => a + b, 0)
+  const r = u * total
+  let acc = 0
+  for (let i = 0; i < weights.length; i++) {
+    acc += weights[i]
+    if (r < acc) return i
+  }
+  for (let i = weights.length - 1; i >= 0; i--) if (weights[i] > 0) return i
+  return 0
+}
+
+/** [digits] is a string of random decimal digits (crypto-secure, from the hook): u in [0, 1). */
+function uniformFromDigits(digits) {
+  return Number(digits) / Math.pow(10, digits.length)
+}
+
+/** A spin nobody fully agreed to within this long falls back to a normal split (FR-07). */
+const SPIN_CONSENT_MS = 24 * 60 * 60 * 1000
+
 module.exports = {
+  spinProblem,
+  spinWeights,
+  pickIndex,
+  uniformFromDigits,
+  SPIN_CONSENT_MS,
   balanceOre,
   removeMemberProblem,
   GROUP_NAME_MAX,

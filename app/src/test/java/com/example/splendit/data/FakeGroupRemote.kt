@@ -14,6 +14,8 @@ import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.RemoteChange
 import com.example.splendit.data.remote.RemoteRecord
 import com.example.splendit.data.remote.Snapshot
+import com.example.splendit.data.remote.SpinRecord
+import com.example.splendit.data.remote.SpinResponseRecord
 import com.example.splendit.data.remote.UserRecord
 import java.io.IOException
 import kotlinx.coroutines.channels.Channel
@@ -60,7 +62,9 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
             reminders = all.filterIsInstance<ReminderRecord>(),
             profileChanges = all.filterIsInstance<ProfileChangeRecord>(),
             expenseChanges = all.filterIsInstance<ExpenseChangeRecord>(),
-            profilePhotos = all.filterIsInstance<ProfilePhotoRecord>()
+            profilePhotos = all.filterIsInstance<ProfilePhotoRecord>(),
+            spins = all.filterIsInstance<SpinRecord>(),
+            spinResponses = all.filterIsInstance<SpinResponseRecord>()
         )
     }
 
@@ -95,6 +99,51 @@ class FakeGroupRemote(users: List<UserRecord>) : GroupRemote {
 
     /** Another member's change: stored, then pushed to the realtime stream. */
     fun push(record: RemoteRecord) = store(record)
+
+    /**
+     * The hook deciding spin [spinId] (spins.pb.js): its bill, with the spin's id, then the spin
+     * updated. [winner] for a draw; null falls back to a split paid by the creator.
+     */
+    fun decideSpin(
+        spinId: String,
+        winner: String?,
+        decliner: String = "",
+        quietly: Boolean = false
+    ) {
+        val spin = records[spinId] as SpinRecord
+        val bill = ExpenseRecord(
+            id = spin.id,
+            group = spin.group,
+            creator = spin.creator,
+            title = spin.title,
+            amountOre = spin.amountOre,
+            payer = winner ?: spin.creator,
+            method = if (winner != null) "wheel" else "even",
+            date = spin.date,
+            participants = spin.participants,
+            shares = spin.shares,
+            created = spin.created + 1
+        )
+        val decided = spin.copy(
+            status = if (winner != null) SpinRecord.STATUS_DRAWN else SpinRecord.STATUS_FALLBACK,
+            winner = winner.orEmpty(),
+            expense = spin.id,
+            reason = if (winner != null) {
+                ""
+            } else if (decliner.isEmpty()) {
+                "timeout"
+            } else {
+                "declined"
+            },
+            decliner = decliner
+        )
+        records[bill.id + "#bill"] = bill
+        records[spin.id] = decided
+        if (!quietly) {
+            live.trySend(RemoteChange.Upsert(bill))
+            live.trySend(RemoteChange.Upsert(decided))
+        }
+    }
 
     /** Stores without telling the realtime stream, as if it happened while disconnected. */
     fun storeQuietly(record: RemoteRecord) {

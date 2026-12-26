@@ -13,6 +13,7 @@ import com.example.splendit.data.model.Message
 import com.example.splendit.data.model.PayMethod
 import com.example.splendit.data.model.Person
 import com.example.splendit.data.model.Profile
+import com.example.splendit.data.model.SpinStatus
 import com.example.splendit.data.model.SyncStatus
 import com.example.splendit.data.remote.EXPENSES
 import com.example.splendit.data.remote.ExpenseChangeRecord
@@ -29,6 +30,9 @@ import com.example.splendit.data.remote.RecordJson
 import com.example.splendit.data.remote.ReminderRecord
 import com.example.splendit.data.remote.RemoteChange
 import com.example.splendit.data.remote.RemoteRecord
+import com.example.splendit.data.remote.SPINS
+import com.example.splendit.data.remote.SpinRecord
+import com.example.splendit.data.remote.SpinResponseRecord
 import com.example.splendit.data.remote.UserRecord
 import com.example.splendit.data.sync.Backoff
 import com.example.splendit.data.sync.ConnectivityObserver
@@ -250,6 +254,8 @@ class OfflineGroupRepository(
     private suspend fun reload(owner: String) {
         val snapshot = remote.fetchAll()
         val before = cache.keys(owner).toSet()
+        // From the database, not [state]: that may not have caught up with the last reload.
+        val spinsBefore = cachedSpins(owner)
         val loadedBefore = cache.lastSyncedAt(owner).first() != null
         cache.replaceAll(
             owner,
@@ -261,9 +267,17 @@ class OfflineGroupRepository(
         // Changes made while we were disconnected (or closed) still deserve a notification.
         if (loadedBefore) {
             val names = snapshot.groups.associate { it.id to it.name }
-            snapshot.records.filter { it.key !in before }.forEach { announce(it, names) }
+            val spins = snapshot.spins.map { it.id }.toSet()
+            snapshot.records.filter { it.key !in before }.forEach { announce(it, names, spins) }
+            snapshot.spins.forEach { announceSpinOutcome(spinsBefore[it.id], it, names) }
         }
     }
+
+    private suspend fun cachedSpins(owner: String): Map<String, SpinRecord> =
+        cache.records(owner).first()
+            .filter { it.key.startsWith("$SPINS/") }
+            .mapNotNull { RecordJson.stored(it.json) as? SpinRecord }
+            .associateBy { it.id }
 
     private suspend fun receive(owner: String, record: RemoteRecord) {
         // A group that no longer lists me: I was removed, so it is not mine to keep.
@@ -282,11 +296,13 @@ class OfflineGroupRepository(
             }
         }
         val isNew = record.key !in cache.keys(owner)
+        val before = if (record is SpinRecord) cachedSpins(owner)[record.id] else null
         cache.upsertRecord(CachedRecord(owner, record.key, RecordJson.stored(record)))
         if (isNew) {
             val name = (record as? GroupRecord)?.let { mapOf(it.id to it.name) }.orEmpty()
             announce(record, name)
         }
+        if (record is SpinRecord) announceSpinOutcome(before, record, emptyMap())
         // Removed from a group: the server no longer sends it, so drop it now, not at the
         // next reload.
         if (record is GroupChangeRecord &&
@@ -310,13 +326,19 @@ class OfflineGroupRepository(
         is ReminderRecord -> setOf(record.from, record.to)
         is ProfileChangeRecord -> emptySet()
         is ProfilePhotoRecord -> emptySet()
+        is SpinRecord -> record.participants.toSet() + record.creator
+        is SpinResponseRecord -> setOf(record.user)
     }
 
     /**
      * Counts unread and raises a [GroupEvent] for a record someone else created. [names] has
      * group names that may not have reached [groups] yet.
      */
-    private fun announce(record: RemoteRecord, names: Map<String, String>) {
+    private fun announce(
+        record: RemoteRecord,
+        names: Map<String, String>,
+        spins: Set<String> = emptySet()
+    ) {
         val me = me
         val author = when (record) {
             is GroupRecord -> record.admin
@@ -328,6 +350,8 @@ class OfflineGroupRepository(
             is ReminderRecord -> record.from
             is ProfileChangeRecord -> record.user
             is ProfilePhotoRecord -> record.user
+            is SpinRecord -> record.creator
+            is SpinResponseRecord -> record.user
         }
         if (author == me || record is MessageRecord) return
         val groupId = groupOf(record) ?: return
@@ -336,7 +360,12 @@ class OfflineGroupRepository(
         val event = when (record) {
             is GroupRecord -> GroupEvent.AddedToGroup(groupId, groupName, person(author).shortName)
 
-            is ExpenseRecord -> if (me in record.participants && record.payer != me) {
+            // A spin's bill: the spin's outcome is the news (announceSpinOutcome).
+            is ExpenseRecord -> if (record.id in spins ||
+                synchronized(lock) { "$SPINS/${record.id}" in state.records }
+            ) {
+                null
+            } else if (me in record.participants && record.payer != me) {
                 val share = record.shares?.get(me)?.let { it / 100.0 }
                     ?: (record.amountOre / 100.0 / record.participants.size)
                 GroupEvent.NewExpense(
@@ -395,7 +424,62 @@ class OfflineGroupRepository(
                 null
             }
 
+            is SpinRecord -> if (me in record.participants &&
+                record.status == SpinRecord.STATUS_PENDING
+            ) {
+                GroupEvent.SpinRequested(
+                    groupId,
+                    groupName,
+                    person(author).shortName,
+                    record.title,
+                    format(record.amountOre / 100.0)
+                )
+            } else {
+                null
+            }
+
+            // An answer is not news; what it leads to is.
+            is SpinResponseRecord -> null
+
             is ProfileChangeRecord, is ProfilePhotoRecord -> null
+        }
+        event?.let(_events::tryEmit)
+    }
+
+    /**
+     * FR-07: tells everyone on [spin] how it ended, once, when the server decides it ([before] is
+     * what we had). The one who declined already knows.
+     */
+    private fun announceSpinOutcome(
+        before: SpinRecord?,
+        spin: SpinRecord,
+        names: Map<String, String>
+    ) {
+        val me = me
+        if (before?.status == spin.status || spin.status == SpinRecord.STATUS_PENDING) return
+        if (me !in spin.participants) return
+        val groupName = names[spin.group] ?: group(spin.group)?.name ?: return
+        fun who(id: String) = if (id == me) "You" else person(id).shortName
+        val amount = format(spin.amountOre / 100.0)
+        val event = when (spin.status) {
+            SpinRecord.STATUS_DRAWN -> GroupEvent.WheelResult(
+                spin.group,
+                groupName,
+                who(spin.winner),
+                spin.title,
+                amount
+            )
+            else -> if (spin.decliner == me) {
+                null
+            } else {
+                GroupEvent.SpinFellBack(
+                    spin.group,
+                    groupName,
+                    spin.title,
+                    decliner = spin.decliner.takeIf { it.isNotEmpty() }?.let(::who),
+                    payer = who(spin.creator)
+                )
+            }
         }
         event?.let(_events::tryEmit)
     }
@@ -409,6 +493,8 @@ class OfflineGroupRepository(
         is MessageRecord -> record.group
         is GroupChangeRecord -> record.group
         is ReminderRecord -> record.group
+        is SpinRecord -> record.group
+        is SpinResponseRecord -> record.group
         is ProfileChangeRecord, is ProfilePhotoRecord -> null
     }
 
@@ -602,6 +688,47 @@ class OfflineGroupRepository(
             created = now
         )
         write(record, "${record.title} · ${format(total)}")
+    }
+
+    override fun requestSpin(
+        groupId: String,
+        title: String,
+        total: Double,
+        participants: List<String>,
+        shares: Map<String, Double>?,
+        date: Long
+    ) {
+        val amountOre = (total * 100).roundToLong()
+        if (me !in participants || participants.distinct().size < 2 || amountOre <= 0) return
+        val record = SpinRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            creator = me,
+            title = title.trim(),
+            amountOre = amountOre,
+            date = date,
+            participants = participants.distinct(),
+            shares = shares?.let { toOre(it, participants, amountOre, me) },
+            created = clock()
+        )
+        write(record, "Spin: ${record.title} · ${format(total)}")
+    }
+
+    override fun answerSpin(groupId: String, spinId: String, accept: Boolean) {
+        val spin = group(groupId)?.messages?.filterIsInstance<Message.Spin>()
+            ?.firstOrNull { it.id == spinId && it.status == SpinStatus.PENDING }
+            ?: return
+        // Once each, and the creator agreed by asking.
+        if (me !in spin.participants || me in spin.answers) return
+        val record = SpinResponseRecord(
+            id = RecordJson.newId(),
+            group = groupId,
+            spin = spinId,
+            user = me,
+            accept = accept,
+            created = clock()
+        )
+        write(record, "${if (accept) "Yes" else "No"} to spinning for “${spin.title}”")
     }
 
     /** My expense in [groupId] that I may still change, as the screen shows it now. */
@@ -817,6 +944,45 @@ class OfflineGroupRepository(
             .filterIsInstance<ExpenseChangeRecord>()
             .groupBy { it.expense }
         val expenseTitles = all.filterIsInstance<ExpenseRecord>().associate { it.id to it.title }
+        val expenseIds = expenseTitles.keys
+        // My answer the server refused doesn't count; a pending one does, as mine.
+        val answersBySpin = all.filterIsInstance<SpinResponseRecord>()
+            .filter { statusOf(it) != SyncStatus.FAILED }
+            .groupBy { it.spin }
+        val myAnswers = queued.map { it.first }.filterIsInstance<SpinResponseRecord>()
+            .filter { it.user == me }
+            .associateBy { it.spin }
+        fun spinOf(r: SpinRecord): Message.Spin {
+            val mine = myAnswers[r.id]
+            return Message.Spin(
+                id = r.id,
+                from = r.creator,
+                title = r.title,
+                total = r.amountOre / 100.0,
+                participants = r.participants,
+                shares = r.shares?.takeIf { it.isNotEmpty() }?.let { s ->
+                    r.participants.associateWith {
+                        (s[it] ?: 0L).toDouble() / r.amountOre.coerceAtLeast(1)
+                    }
+                },
+                status = when (r.status) {
+                    SpinRecord.STATUS_DRAWN -> SpinStatus.DRAWN
+                    SpinRecord.STATUS_FALLBACK -> SpinStatus.FALLBACK
+                    else -> SpinStatus.PENDING
+                },
+                winner = r.winner.takeIf { it.isNotEmpty() },
+                decliner = r.decliner.takeIf { it.isNotEmpty() },
+                answers = answersBySpin[r.id].orEmpty()
+                    .filter { it.user != r.creator }
+                    .associate { it.user to it.accept } + (r.creator to true),
+                myAnswerSync = mine?.let { statusOf(it) },
+                myAnswerId = mine?.id,
+                timestamp = r.created,
+                date = ExpenseDate.day(r.date.takeIf { it > 0 } ?: r.created),
+                sync = statusOf(r)
+            )
+        }
+        val spins = all.filterIsInstance<SpinRecord>().associateBy { it.id }
 
         val users = profiled(s)
         fun name(id: String) = users[id]?.name?.trim().orEmpty().ifEmpty { "Someone" }
@@ -843,8 +1009,15 @@ class OfflineGroupRepository(
                             // A deleted expense is history only: not shown, not in any balance.
                             ?.takeIf { !it.deleted }
                             ?.let {
-                                add(it.toMessage(paymentsByExpense[r.id].orEmpty(), statusOf(r)))
+                                val bill = it.toMessage(
+                                    paymentsByExpense[r.id].orEmpty(),
+                                    statusOf(r)
+                                )
+                                add(bill.copy(spin = spins[r.id]?.let(::spinOf)))
                             }
+
+                        // Once decided, the server's bill (same id) carries it instead.
+                        is SpinRecord -> if (r.id !in expenseIds) add(spinOf(r))
 
                         is ExpenseChangeRecord -> add(
                             Message.Change(
@@ -886,7 +1059,8 @@ class OfflineGroupRepository(
                         is MessageRecord,
                         is GroupRecord,
                         is ProfileChangeRecord,
-                        is ProfilePhotoRecord -> Unit
+                        is ProfilePhotoRecord,
+                        is SpinResponseRecord -> Unit
                     }
                 }
             }

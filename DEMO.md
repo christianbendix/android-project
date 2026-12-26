@@ -59,7 +59,10 @@ recreated) with all their expenses, payments and messages.
 | 4b | Emulator 1 | **Edit** on the bill → amount 480 → **Save changes**. | The bill shows 480 kr. Emulators 2 and 3 are notified "*‹you› changed Dinner*", and their share is 160 kr. |
 | 5 | Emulators 2, 3 | — | Notification "*‹you› added Dinner. Your share is 150 kr.*" The group says "You owe ‹you› 150 kr". (After step 4b: 160 kr; once someone has paid, **Edit** is gone: a paid bill can't change.) |
 | 6 | Emulators 2, 3 | **Pay 160 kr** on the bill. | On emulator 1 both payments are listed above the bill (newest first) and the balance drops to 0 ("Everyone is settled up"). Payments are not notified (FR-05). |
-| 7 (optional) | Emulator 2 | **Profile** → tap the round photo → pick an image (drag one onto the emulator first if its gallery is empty). | It shows at once (Pending until uploaded). Emulators 1 and 3 see it on Sofie in *Friday dinner*: group info, balances, the bill she pays. |
+| 7 | Emulator 1 | **Expense** → *Firewood*, 300, everyone in, **Spin the wheel** → **Ask everyone to spin**. | A *Spin request* card: "Waiting for Sofie and Mads". No wheel yet, and nobody's balance changes. Emulators 2 and 3 are notified "*‹you› wants to spin for Firewood (300 kr). Are you in?*" |
+| 8 | Emulators 2, 3 | Open *Friday dinner* → **I'm in** on the card. | "You said yes". When the second yes arrives the server draws, once: the wheel plays by itself on every phone and lands on the same person. Everyone is notified "*‹name› pays for Firewood (300 kr): the wheel decided*". The bill has **Watch the spin** to see it again; there is no re-spin. |
+| 8b (optional) | Emulator 1, then 2 | Ask to spin again (*Taxi*, 120); on emulator 2 tap **No, split it**. | It becomes a normal split paid by ‹you› at once, with "Sofie said no to the spin, so it's split as usual". Emulators 1 and 3 are notified. A spin nobody fully agrees to within 24 hours does the same. |
+| 9 (optional) | Emulator 2 | **Profile** → tap the round photo → pick an image (drag one onto the emulator first if its gallery is empty). | It shows at once (Pending until uploaded). Emulators 1 and 3 see it on Sofie in *Friday dinner*: group info, balances, the bill she pays. |
 
 ### If something goes wrong
 
@@ -79,6 +82,7 @@ recreated) with all their expenses, payments and messages.
   survives the app being killed.
 - Chat was dropped from the spec: a group opens on your balance and its transactions,
   newest first. Old chat messages stay on the server but are not shown.
-- Not on the server yet: the wheel draw,
-  which runs on the phone that posts the bill and is stored as the result (FR-07 asks for a
-  draw on the server). The wheel is the only game: the jackpot and high card were dropped.
+- The wheel draw happens on the server (`spins.pb.js`), once everyone on the bill has agreed,
+  with a cryptographically secure random number weighted by the shares. It is stored, so every
+  phone plays the same result. The wheel is the only game: the jackpot and high card were
+  dropped.
