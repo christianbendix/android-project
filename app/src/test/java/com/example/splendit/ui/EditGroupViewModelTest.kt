@@ -5,6 +5,7 @@ import com.example.splendit.R
 import com.example.splendit.data.InMemoryGroupRepository
 import com.example.splendit.data.SeedData.ME
 import com.example.splendit.data.model.Message
+import com.example.splendit.data.model.PayMethod
 import com.example.splendit.ui.editgroup.EditGroupViewModel
 import com.example.splendit.ui.navigation.Routes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,7 +38,7 @@ class EditGroupViewModelTest {
 
         vm.onNameChange("Kitchen K5")
         vm.onDescriptionChange("Shared groceries")
-        vm.remove("ida")
+        vm.remove("oliver")
         vm.add("mads")
         assertTrue(vm.uiState.value.canSave)
         assertFalse("mads" in vm.uiState.value.suggestions.map { it.id })
@@ -47,9 +48,58 @@ class EditGroupViewModelTest {
         val g = repo.group("g2")!!
         assertEquals("Kitchen K5", g.name)
         assertEquals("Shared groceries", g.description)
-        assertEquals(setOf(ME, "oliver", "lucas", "mads"), g.members.toSet())
+        assertEquals(setOf(ME, "ida", "lucas", "mads"), g.members.toSet())
         val notes = g.messages.filterIsInstance<Message.Change>().map { it.text }
-        assertTrue(notes.toString(), "You removed Ida" in notes && "You added Mads" in notes)
+        assertTrue(notes.toString(), "You removed Oliver" in notes && "You added Mads" in notes)
+    }
+
+    @Test
+    fun someoneWhoOwesMoney_cantBeRemoved_andTheRowSaysWhy() = runTest {
+        val vm = open("g2")
+        fun row(id: String) = vm.uiState.value.members.single { it.id == id }
+
+        // Ida owes me 80 kr; Oliver has paid his share.
+        assertFalse(row("ida").canRemove)
+        assertEquals("Owes 80 kr", row("ida").blockedReason)
+        assertTrue(row("oliver").canRemove)
+        assertNull(row("oliver").blockedReason)
+
+        vm.remove("ida")
+        assertTrue("ida" in vm.uiState.value.members.map { it.id })
+        assertFalse(vm.uiState.value.canSave)
+
+        // Once she pays, she can go.
+        repo.pay("g2", "2", "ida")
+        runCurrent()
+        assertTrue(row("ida").canRemove)
+        vm.remove("ida")
+        assertTrue(vm.save())
+        assertFalse("ida" in repo.group("g2")!!.members)
+    }
+
+    @Test
+    fun someoneOwedMoney_cantBeRemovedEither() = runTest {
+        // Oliver has paid his share in Kitchen K4; now he pays a 100 kr taxi for him and me.
+        repo.postExpense(
+            "g2",
+            "Taxi",
+            100.0,
+            "oliver",
+            PayMethod.EVEN,
+            listOf(ME, "oliver"),
+            null,
+            date = 0
+        )
+        val vm = open("g2")
+        val oliver = vm.uiState.value.members.single { it.id == "oliver" }
+
+        assertFalse(oliver.canRemove)
+        assertEquals("Is owed 50 kr", oliver.blockedReason)
+
+        // The repository refuses it too, whatever the screen sends.
+        val g = repo.group("g2")!!
+        repo.updateGroup("g2", g.name, g.description, g.members - "oliver")
+        assertTrue("oliver" in repo.group("g2")!!.members)
     }
 
     @Test

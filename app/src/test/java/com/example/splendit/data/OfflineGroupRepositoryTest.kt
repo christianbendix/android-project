@@ -882,6 +882,46 @@ class OfflineGroupRepositoryTest {
     }
 
     @Test
+    fun someoneWhoOwesMoney_isNotRemoved_untilTheyHavePaid() = runTest {
+        remote.storeQuietly(trip)
+        // Peter paid 450 for three: Mads owes him 150.
+        remote.storeQuietly(expense("e1", by = "u1"))
+        val repo = signedIn(user = sofie)
+
+        repo.updateGroup("g1", trip.name, trip.description, listOf("u1", "u2"))
+        runCurrent()
+        assertTrue("nothing is queued", db.outboxEntries().none { it.json.contains("remove") })
+        assertTrue("u3" in repo.g1().members)
+
+        remote.push(PaymentRecord("p1", "g1", "e1", "u3", "u1", 15_000, created = 3_000))
+        runCurrent()
+        repo.updateGroup("g1", trip.name, trip.description, listOf("u1", "u2"))
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertFalse("u3" in repo.g1().members)
+        assertEquals(
+            GroupChangeRecord.KIND_REMOVE,
+            remote.records.values.filterIsInstance<GroupChangeRecord>().single().kind
+        )
+    }
+
+    @Test
+    fun aRemovalTheServerRefuses_isShownAsFailed_andTheMemberStays() = runTest {
+        remote.storeQuietly(trip)
+        val repo = signedIn(user = sofie)
+        // Mads looks settled here, but the server knows of a bill this phone hasn't seen.
+        remote.rejectWith = 400
+
+        repo.updateGroup("g1", trip.name, trip.description, listOf("u1", "u2"))
+        advanceTimeBy(Backoff.MAX_MILLIS)
+
+        assertTrue("a refused removal is not applied", "u3" in repo.g1().members)
+        val note = repo.notes().single()
+        assertEquals("You removed Mads", note.text)
+        assertEquals(SyncStatus.FAILED, note.sync)
+    }
+
+    @Test
     fun onlyTheAdminCanEdit() = runTest {
         remote.storeQuietly(trip)
         val repo = signedIn()

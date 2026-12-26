@@ -512,7 +512,8 @@ class OfflineGroupRepository(
             members.distinct().filter { it !in g.members }.forEach {
                 add(Triple(GroupChangeRecord.KIND_ADD, person(it).fullName, it))
             }
-            g.members.filter { it !in members && it != me }.forEach {
+            // FR-02-C: only someone at exactly 0 øre; the server checks the same.
+            g.members.filter { it !in members && it != me && Ledger.canRemove(g, it) }.forEach {
                 add(Triple(GroupChangeRecord.KIND_REMOVE, person(it).fullName, it))
             }
         }

@@ -205,7 +205,10 @@ class InMemoryGroupRepository(
         members: List<String>
     ) = update(groupId) { g ->
         if (g.createdBy != me) return@update g
-        val kept = members.distinct().let { if (me in it) it else listOf(me) + it }
+        // FR-02-C: someone who owes or is owed anything stays.
+        val kept = (members.distinct() + g.members.filter { !Ledger.canRemove(g, it) })
+            .distinct()
+            .let { if (me in it) it else listOf(me) + it }
         val now = clock()
         val notes = buildList {
             if (name.isNotBlank() && name.trim() != g.name) {
